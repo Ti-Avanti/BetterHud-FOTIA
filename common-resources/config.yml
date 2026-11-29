@@ -30,6 +30,8 @@ included-minecraft-list:
   - block
   - item
 resourcepack-obfuscation: false
+# 使用无损单色 PNG 保存黑白字形图集，彩色字形与原有资源路径保持兼容。
+compact-font-pages: true
 clear-build-folder: true #If you use Oraxen, set this to false.
 use-legacy-format: false #Please don't enable it unless it is necessary.
 legacy-serializer: ampersand #section, ampersand, both

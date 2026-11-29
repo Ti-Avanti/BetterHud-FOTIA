@@ -75,6 +75,9 @@ object ConfigManagerImpl : BetterHudManager, ConfigManager {
     var resourcePackObfuscation = false
         private set
 
+    var compactFontPages = true
+        private set
+
     var clearBuildFolder = true
         private set
 
@@ -190,6 +193,7 @@ object ConfigManagerImpl : BetterHudManager, ConfigManager {
             yaml["loading-head"]?.asString()?.let {
                 loadingHead = it
             }
+            compactFontPages = yaml.getAsBoolean("compact-font-pages", true)
             clearBuildFolder = yaml.getAsBoolean("clear-build-folder", true)
             loadMinecraftDefaultTextures = yaml.getAsBoolean("load-minecraft-default-textures", true)
             includedMinecraftTextures = yaml["included-minecraft-list"]?.asArray()?.map {

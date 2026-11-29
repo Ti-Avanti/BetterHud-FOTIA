@@ -1,5 +1,6 @@
 package kr.toxicity.hud.manager
 
+import kr.toxicity.hud.pack.MonochromeFontPng
 import com.google.gson.JsonArray
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet
 import kr.toxicity.hud.api.manager.ConfigManager
@@ -513,7 +514,7 @@ object TextManagerImpl : BetterHudManager, TextManager {
                     }
 
                     PackGenerator.addTask(imageSaveFolder + name) {
-                        file.toByteArray()
+                        file.toFontPageBytes()
                     }
                     textArray += HudTextArray(
                         name,
@@ -662,7 +663,7 @@ object TextManagerImpl : BetterHudManager, TextManager {
                                     }
                                     dispose()
                                 }
-                            }.toByteArray()
+                            }.toFontPageBytes()
                         }
                         textList += HudTextArray(name, json, m * h) { s ->
                             (s * m * h).roundToInt().let {
@@ -688,6 +689,11 @@ object TextManagerImpl : BetterHudManager, TextManager {
                 result
             }
         }
+    }
+
+    private fun BufferedImage.toFontPageBytes(): ByteArray {
+        val original = toByteArray()
+        return if (ConfigManagerImpl.compactFontPages) MonochromeFontPng.encode(this, original) else original
     }
 
     override fun postReload() {
