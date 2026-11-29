@@ -1,0 +1,40 @@
+# 客户端资源加载优化。所有语言仍在同一资源包中，切换语言不需要换包。
+# 修改后执行 /hud reload，重新发布生成的资源包。
+enabled: true
+
+# 将完整 Unicode 字库与位置/动画参数分离，多个 HUD 共享同一套字形。
+# 保留全部原有字符，不影响切换语言。需要全网络使用同版本插件和生成的资源包。
+# 每段文字通过专用 space 字符传递位置；最多 512 组位置，超过时会明确拒绝本次构建。
+# 横向偏移绝对值超过 1024 或明确设置的 split-width 超过 2048 的布局保持旧渲染。
+# split-width: 2147483647 表示由上游插件换行（例如 Premium 喊话），允许共享。
+# 每行实际内容应保持在布局原点左右 4096 像素内；极宽跑马灯请关闭本项。
+# 如自定义着色器与此机制不兼容，可设为 false 继续使用其余无损优化。
+share-unicode-glyphs: true
+
+# 自动裁剪没有动态占位符的文字，并合并同一渲染位置所有语言需要的字符。
+# 未配置字符范围的动态占位符自动保留完整原字库，不会根据当前在线玩家猜测字符。
+subset-static-text: false
+
+# 内容完全一致的字形图片共用文件。带 .mcmeta 动画的图片保持独立。
+deduplicate-font-textures: true
+
+# 对生成的纯白字形使用 1 位无损 PNG。彩色字形、半透明像素与动画贴图保留原编码。
+compact-font-pages: true
+
+# 完整字体定义一致时使用 Minecraft reference 复用，保留原有字体 ID。
+# 坐标、ascent、尺寸、图标或其他定义不同时不会强行合并。
+share-identical-fonts: true
+
+# 自定义字符集合：characters 是字面字符；ranges 是 Unicode 十六进制闭区间。
+# 以下仅定义集合，不会自动限制任何动态内容。
+character-sets:
+  numbers:
+    characters: '0123456789.,:+-/%×∞ ()[]|—–'
+  ascii:
+    ranges: ['0020-007E']
+
+# 可选：为已确认输出范围的占位符指定集合，名称不带外层方括号。
+# 支持 * 通配符；多个规则同时匹配时取并集。未知占位符保留完整原字库。
+# 示例：'papi:br_kills': [numbers]
+# 不要给昵称、喊话、公会名称或任意用户输入套用 numbers/ascii，否则可能缺字。
+placeholder-character-sets: {}

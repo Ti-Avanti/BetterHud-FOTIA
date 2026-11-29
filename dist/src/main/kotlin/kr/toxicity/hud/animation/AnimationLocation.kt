@@ -7,7 +7,8 @@ import kr.toxicity.hud.util.getAsAnimationType
 
 data class AnimationLocation(
     val type: AnimationType,
-    val location: List<PixelLocation>
+    val location: List<PixelLocation>,
+    val continuous: List<Triple<Double, Double, Double>> = location.map { Triple(it.x.toDouble(), it.y.toDouble(), it.opacity) }
 ) {
     companion object {
         val zero = AnimationLocation(AnimationType.LOOP, listOf(PixelLocation.zero))
@@ -25,7 +26,8 @@ data class AnimationLocation(
                 imageEquation.y evaluateToInt d,
                 imageEquation.opacity evaluate d
             )
-        }
+        },
+        (0..<duration).map { imageEquation evaluate it.toDouble() }
     )
 
     constructor(section: YamlObject): this(

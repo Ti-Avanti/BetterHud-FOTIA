@@ -3,6 +3,8 @@ package kr.toxicity.hud.renderer
 import kr.toxicity.hud.api.component.PixelComponent
 import kr.toxicity.hud.api.player.HudPlayer
 import kr.toxicity.hud.api.update.UpdateEvent
+import kr.toxicity.hud.animation.smooth.SmoothProgressState
+import kr.toxicity.hud.animation.smooth.SmoothRenderContext
 import kr.toxicity.hud.image.ImageComponent
 import kr.toxicity.hud.layout.ImageLayout
 import kr.toxicity.hud.manager.PlaceholderManagerImpl
@@ -13,7 +15,8 @@ import kotlin.math.roundToInt
 
 class ImageRenderer(
     layout: ImageLayout,
-    component: ImageComponent
+    component: ImageComponent,
+    private val progressTicks: Int? = null
 ) : ImageLayout by layout, HudRenderer {
     private val followHudPlayer = follow?.let {
         PlaceholderManagerImpl.find(it, this).assertString("This placeholder is not a string: $it")
@@ -30,6 +33,7 @@ class ImageRenderer(
 
         val mapper = component mapper event
         val colorApply = colorOverrides(event)
+        val progress = progressTicks?.let { SmoothProgressState(it) }
 
         return tickProvide(tick) build@ { player, frame ->
             val selected = mapper(player)
@@ -46,6 +50,12 @@ class ImageRenderer(
                 }
             }
             if (cond(target)) {
+                val context = SmoothRenderContext.current()
+                val override = colorApply(target)
+                if (progress != null && context?.progressReady == true && selected === component
+                    && maxStackFrame <= 1 && (override == null || override.value() == 0xFFFFFF)) {
+                    progress.render(selected.images.last(), listen.getValue(target), context.frame.now)?.let { return@build it }
+                }
                 if (maxStackFrame > 1) {
                     if (stackFrame <= 0.0) return@build EMPTY_PIXEL_COMPONENT
                     var empty = EMPTY_PIXEL_COMPONENT
@@ -57,8 +67,8 @@ class ImageRenderer(
                             .coerceAtMost(selected.images.lastIndex)
                         empty = empty.append(space, selected.images[frame])
                     }
-                    empty.applyColor(colorApply(target))
-                } else component.type.getComponent(listen, frame, selected, target).applyColor(colorApply(target))
+                    empty.applyColor(override)
+                } else component.type.getComponent(listen, frame, selected, target).applyColor(override)
             } else {
                 if (clearListener) listen.clear(player)
                 EMPTY_PIXEL_COMPONENT

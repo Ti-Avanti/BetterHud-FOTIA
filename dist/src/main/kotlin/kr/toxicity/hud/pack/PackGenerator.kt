@@ -2,6 +2,7 @@ package kr.toxicity.hud.pack
 
 import kr.toxicity.hud.api.plugin.ReloadInfo
 import kr.toxicity.hud.manager.ConfigManagerImpl
+import kr.toxicity.hud.pack.optimization.PackOptimization
 import kr.toxicity.hud.util.*
 import kr.toxicity.hud.util.forEach
 import java.io.File
@@ -46,6 +47,7 @@ object PackGenerator {
                         put(it.path, get)
                     }
                 }
+                PackOptimization.optimize(this, tasks.values.asSequence().filter { it.generatedFontPage }.map { it.path })
             }
         }.getOrElse {
             it.handle(sender, "Unable to make a resource pack.")
@@ -103,11 +105,15 @@ object PackGenerator {
         }
     }
 
-    fun addTask(dir: Iterable<String>, byteArray: () -> ByteArray) {
+    fun addTask(dir: Iterable<String>, byteArray: () -> ByteArray) = register(dir, false, byteArray)
+
+    fun addFontPage(dir: Iterable<String>, byteArray: () -> ByteArray) = register(dir, true, byteArray)
+
+    private fun register(dir: Iterable<String>, fontPage: Boolean, byteArray: () -> ByteArray) {
         val str = dir.joinToString("/")
         synchronized(tasks) {
             tasks.computeIfAbsent(str) {
-                PackFile(str, byteArray)
+                PackFile(str, byteArray, fontPage)
             }
         }
     }

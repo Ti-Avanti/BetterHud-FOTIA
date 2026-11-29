@@ -1,6 +1,13 @@
 package kr.toxicity.hud.popup
 
 import com.google.gson.JsonArray
+import kr.toxicity.hud.animation.smooth.SmoothComponentCodec
+import kr.toxicity.hud.animation.smooth.SmoothMotionProfile
+import kr.toxicity.hud.animation.smooth.SmoothMotionState
+import kr.toxicity.hud.animation.smooth.SmoothAnimationSettings
+import kr.toxicity.hud.animation.smooth.SmoothRenderContext
+import kr.toxicity.hud.layout.enums.LayoutAlign
+import kr.toxicity.hud.layout.enums.LayoutOffset
 import kr.toxicity.hud.api.component.PixelComponent
 import kr.toxicity.hud.api.component.WidthComponent
 import kr.toxicity.hud.api.player.HudPlayer
@@ -16,6 +23,8 @@ import kr.toxicity.hud.location.LocationGroup
 import kr.toxicity.hud.location.PixelLocation
 import kr.toxicity.hud.manager.EncodeManager
 import kr.toxicity.hud.pack.PackGenerator
+import kr.toxicity.hud.pack.optimization.PackOptimization
+import kr.toxicity.hud.pack.optimization.SharedTextRendering
 import kr.toxicity.hud.player.head.HeadKey
 import kr.toxicity.hud.player.head.HeadRenderType.FANCY
 import kr.toxicity.hud.player.head.HeadRenderType.STANDARD
@@ -24,6 +33,7 @@ import kr.toxicity.hud.renderer.ImageRenderer
 import kr.toxicity.hud.renderer.HudRenderer
 import kr.toxicity.hud.renderer.TextRenderer
 import kr.toxicity.hud.shader.HudShader
+import kr.toxicity.hud.shader.SmoothProgressShader
 import kr.toxicity.hud.text.BackgroundKey
 import kr.toxicity.hud.text.HudTextData
 import kr.toxicity.hud.util.*
@@ -40,15 +50,17 @@ class PopupLayout(
     private val file: List<String>
 ) {
     private var textIndex = 0
+    val animationDuration get() = layout.animation.location.size
+    private val motionProfile = SmoothMotionProfile.create(parent, layout)
 
-    private val groups = parent.move.locations.map { location ->
-        PopupLayoutGroup(location, json)
+    private val groups = parent.move.locations.mapIndexed { index, location ->
+        PopupLayoutGroup(location, json, index)
     }
 
-    fun getComponent(reason: UpdateEvent, frameSupplier: (HudPlayer) -> Long = { it.tick }): (HudPlayer, Int) -> Runner<WidthComponent> {
+    fun getComponent(reason: UpdateEvent, motion: SmoothMotionState? = null, frameSupplier: (HudPlayer) -> Long = { it.tick }): (HudPlayer, Int) -> Runner<WidthComponent> {
         val build = layout.conditions build reason
         val map = groups.map {
-            it.getComponent(reason, frameSupplier).let { componentBuilder ->
+            it.getComponent(reason, motion, frameSupplier).let { componentBuilder ->
                 { player: HudPlayer ->
                     if (build(player)) componentBuilder(player) else Runner {
                         EMPTY_WIDTH_COMPONENT
@@ -61,11 +73,12 @@ class PopupLayout(
         }
     }
 
-    private inner class PopupLayoutGroup(pair: LocationGroup, val array: JsonArray) {
+    private inner class PopupLayoutGroup(pair: LocationGroup, val array: JsonArray, index: Int) {
         private val elements = layout.animation.location.map { location ->
             PopupElement(pair, array, location)
         }
-        fun getComponent(reason: UpdateEvent, frameSupplier: (HudPlayer) -> Long): (HudPlayer) -> Runner<WidthComponent> {
+        private val smooth = motionProfile?.let { PopupElement(pair, array, PixelLocation.zero, it.id, index) }
+        fun getComponent(reason: UpdateEvent, motion: SmoothMotionState?, frameSupplier: (HudPlayer) -> Long): (HudPlayer) -> Runner<WidthComponent> {
             return { p ->
                 val frame = {
                     frameSupplier(p)
@@ -73,13 +86,23 @@ class PopupLayout(
                 val m = elements.map {
                     it.getComponent(reason, frame)(p)
                 }
+                val continuous = smooth?.getComponent(reason, frame)?.invoke(p)
                 Runner {
-                    layout.animation.type.choose(m, frame())()
+                    val state = motion?.frame
+                    if (state != null && continuous != null) {
+                        SmoothRenderContext.withFrame(state, layout.animation.location.size) {
+                            val component = continuous()
+                            if (SmoothRenderContext.current()?.supported == true)
+                                SmoothComponentCodec.encode(component, state, checkNotNull(smooth).ownedFonts) else null
+                        } ?: layout.animation.type.choose(m, frame())()
+                    } else layout.animation.type.choose(m, frame())()
                 }
             }
         }
     }
-    private inner class PopupElement(pair: LocationGroup, val array: JsonArray, location: PixelLocation) {
+    private inner class PopupElement(pair: LocationGroup, val array: JsonArray, location: PixelLocation,
+                                    val smoothProfile: Int = 0, val smoothIndex: Int = 0) {
+        val ownedFonts = hashSetOf(parent.imageKey)
         private val elementGui = pair.gui + parent.gui + globalLocation
         private val elementPixel = globalPixel + location
 
@@ -93,10 +116,11 @@ class PopupLayout(
                 }
                 Runner {
                     val frame = frameSupplier()
+                    val components = result.map { it(frame) }
+                    if (smoothProfile > 0 && components.any { it.pixel < -960 || it.pixel.toLong() + it.component.width > 960 })
+                        SmoothRenderContext.current()?.supported = false
                     LayoutComponentContainer(layout.offset, layout.align, max)
-                        .append(result.map {
-                            it(frame)
-                        })
+                        .append(components)
                         .build()
                 }
             }
@@ -104,13 +128,18 @@ class PopupLayout(
 
         val image = layout.image.map { target ->
             val pixel = elementPixel + pair.pixel + target.location
+            val progressTicks = if (smoothProfile > 0 && target.source.leftToRight && target.source.listener != null
+                && layout.align == LayoutAlign.LEFT && layout.offset == LayoutOffset.LEFT
+                && target.stack == null && target.source.children.isEmpty()) SmoothAnimationSettings.progressTicks(target.source.id) else null
             val imageShader = HudShader(
                 elementGui,
                 target.renderScale + pair.pixel + target.location,
                 target.layer,
                 target.outline,
                 pixel.opacity,
-                target.property
+                target.property,
+                smoothProfile,
+                smoothIndex
             )
             val negativeSpace = parent.getOrCreateSpace(-1)
 
@@ -124,9 +153,14 @@ class PopupLayout(
                     val scale = height.toDouble() / it.image.image.height
                     val xOffset = (it.image.xOffset * scale).roundToInt()
                     val ascent = pixel.y
-                    val component = image(target.identifier(imageShader, ascent, fileName)) {
+                    val width = (it.image.image.width.toDouble() * scale).roundToInt()
+                    val shader = if (progressTicks != null && it === image.last()) imageShader.copy(
+                        // HudPlayer 的 BossBar 首部固定包含一个 -1 space；裁剪原点须与实际字形一致。
+                        smoothProgress = SmoothProgressShader(pixel.x + xOffset - 1, width, progressTicks, target.color.value())
+                    ) else imageShader
+                    val component = image(target.identifier(shader, ascent, fileName)) {
                         val char = parent.newChar
-                        createAscent(imageShader, ascent) { y ->
+                        createAscent(shader, ascent) { y ->
                             array += jsonObjectOf(
                                 "type" to "bitmap",
                                 "file" to fileName,
@@ -156,7 +190,8 @@ class PopupLayout(
                     target.source.toComponent()
                 } catch (_: StackOverflowError) {
                     throw RuntimeException("circular reference found in ${target.source.id}")
-                }
+                },
+                progressTicks
             )
         }
 
@@ -173,16 +208,22 @@ class PopupLayout(
                 textLayout.layer,
                 textLayout.outline,
                 pixel.opacity,
-                textLayout.property
+                textLayout.property,
+                smoothProfile,
+                smoothIndex
             )
             val scaledImageMap = textLayout.imageCharMap.intEntries.associate { (k, v) ->
                 k to v * textLayout.scale * textLayout.emoji.scale
             }
             val index = ++textIndex
             val keys = (0..<textLayout.line).map { lineIndex ->
-                text(textLayout.identifier(textShader, pixel.y + lineIndex * textLayout.lineWidth)) {
+                val identifier = textLayout.identifier(textShader, pixel.y + lineIndex * textLayout.lineWidth)
+                PackOptimization.track(identifier, textLayout)
+                text(identifier) {
                     val array = textLayout.startJson()
-                    textLayout.source.array.forEach {
+                    val shared = SharedTextRendering.register(textLayout, textShader, pixel.y + lineIndex * textLayout.lineWidth, pixel.x)
+                    val sharedFont = if (shared != null) SharedTextRendering.font(textLayout, file, scaledImageMap) else null
+                    if (shared == null) textLayout.source.array.forEach {
                         createAscent(textShader, pixel.y + lineIndex * textLayout.lineWidth - it.ascent(textLayout.scale)) { y ->
                             array += jsonObjectOf(
                                 "type" to "bitmap",
@@ -196,7 +237,7 @@ class PopupLayout(
                     val textEncoded = "popup_${parent.name}_text_${globalIndex}_${index}_${lineIndex + 1}".encodeKey(EncodeManager.EncodeNamespace.FONT)
                     val key = createAdventureKey(textEncoded)
                     var imageTextIndex = TEXT_IMAGE_START_CODEPOINT + scaledImageMap.size
-                    scaledImageMap.forEach { (k, v) ->
+                    if (shared == null) scaledImageMap.forEach { (k, v) ->
                         createAscent(textShader, pixel.y + v.location.y + lineIndex * textLayout.lineWidth + v.ascent) { y ->
                             array += jsonObjectOf(
                                 "type" to "bitmap",
@@ -208,7 +249,7 @@ class PopupLayout(
                         }
                     }
                     PackGenerator.addTask(file + "$textEncoded.json") {
-                        jsonObjectOf("providers" to array).toByteArray()
+                        jsonObjectOf("providers" to PackOptimization.providers(identifier, array)).toByteArray()
                     }
                     BackgroundKey(
                         key,
@@ -237,10 +278,13 @@ class PopupLayout(
                                 getString(it.right, "background_${it.id}_right".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)),
                                 getString(it.body, "background_${it.id}_body".encodeKey(EncodeManager.EncodeNamespace.TEXTURES))
                             )
-                        }
+                        },
+                        shared,
+                        sharedFont ?: key
                     )
                 }
             }
+            keys.forEach { ownedFonts.addAll(it.ownedFonts) }
             TextRenderer(
                 textLayout,
                 HudTextData(

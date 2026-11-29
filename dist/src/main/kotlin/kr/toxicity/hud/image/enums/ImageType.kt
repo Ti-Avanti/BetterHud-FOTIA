@@ -99,7 +99,8 @@ enum class ImageType {
                 ),
                 this,
                 yamlObject["setting"]?.asObject()
-                    .ifNull { "setting configuration not found." }
+                    .ifNull { "setting configuration not found." },
+                leftToRight = splitType == SplitType.LEFT
             )
         }
     },

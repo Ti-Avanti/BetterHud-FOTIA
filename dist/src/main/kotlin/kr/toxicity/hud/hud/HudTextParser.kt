@@ -11,6 +11,8 @@ import kr.toxicity.hud.location.GuiLocation
 import kr.toxicity.hud.location.PixelLocation
 import kr.toxicity.hud.manager.EncodeManager
 import kr.toxicity.hud.pack.PackGenerator
+import kr.toxicity.hud.pack.optimization.PackOptimization
+import kr.toxicity.hud.pack.optimization.SharedTextRendering
 import kr.toxicity.hud.renderer.TextRenderer
 import kr.toxicity.hud.resource.GlobalResource
 import kr.toxicity.hud.shader.HudShader
@@ -46,9 +48,13 @@ class HudTextParser(
         val index2 = ++parent.textIndex
         val keys = (0..<text.line).map { lineIndex ->
             val yAxis = (loc.y + lineIndex * text.lineWidth).coerceAtLeast(-HUD_ADD_HEIGHT).coerceAtMost(HUD_ADD_HEIGHT)
-            text(text.identifier(shader, yAxis)) {
+            val identifier = text.identifier(shader, yAxis)
+            PackOptimization.track(identifier, text)
+            text(identifier) {
                 val array = text.startJson()
-                text.source.array.forEach {
+                val shared = SharedTextRendering.register(text, shader, yAxis, loc.x)
+                val sharedFont = if (shared != null) SharedTextRendering.font(text, resource.font, scaledImageMap) else null
+                if (shared == null) text.source.array.forEach {
                     createAscent(shader, yAxis - it.ascent(text.scale)) { y ->
                         array += jsonObjectOf(
                             "type" to "bitmap",
@@ -62,7 +68,7 @@ class HudTextParser(
                 var textIndex = TEXT_IMAGE_START_CODEPOINT + scaledImageMap.size
                 val textEncoded = "hud_${parent.name}_text_${globalIndex}_${index2 + 1}_${lineIndex + 1}".encodeKey(EncodeManager.EncodeNamespace.FONT)
                 val key = createAdventureKey(textEncoded)
-                scaledImageMap.forEach { (k, v) ->
+                if (shared == null) scaledImageMap.forEach { (k, v) ->
                     createAscent(shader, loc.y + v.location.y + lineIndex * text.lineWidth + v.ascent) { y ->
                         array += jsonObjectOf(
                             "type" to "bitmap",
@@ -74,7 +80,7 @@ class HudTextParser(
                     }
                 }
                 PackGenerator.addTask(resource.font + "$textEncoded.json") {
-                    jsonObjectOf("providers" to array).toByteArray()
+                    jsonObjectOf("providers" to PackOptimization.providers(identifier, array)).toByteArray()
                 }
                 BackgroundKey(
                     key,
@@ -103,7 +109,9 @@ class HudTextParser(
                             getString(it.right, "background_${it.id}_right".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)),
                             getString(it.body, "background_${it.id}_body".encodeKey(EncodeManager.EncodeNamespace.TEXTURES))
                         )
-                    }
+                    },
+                    shared,
+                    sharedFont ?: key
                 )
             }
         }

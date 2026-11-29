@@ -33,9 +33,8 @@ class DependencyInjector(version: String, dataFolder: File, private val logger: 
         mkdirs()
     }.subFolder(".libraries")
 
-    init {
-        if (dataFolder.subFile("version.txt").readText() != version) dir.deleteRecursively()
-    }
+    // 依赖已按 Maven 坐标和依赖版本分目录缓存；插件更新不应删除可复用的运行库。
+    // 新依赖版本自然使用新路径，仍由下方缺失文件检查触发下载。
 
     fun load(dependency: BetterHudDependency) {
         val file = File(dir, dependency.toPath().replace('/', File.separatorChar)).apply {

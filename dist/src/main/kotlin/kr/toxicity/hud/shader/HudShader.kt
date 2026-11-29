@@ -9,6 +9,9 @@ data class HudShader(
     val outline: Int,
     val opacity: Double,
     val property: Int,
+    val smoothProfile: Int = 0,
+    val smoothIndex: Int = 0,
+    val smoothProgress: SmoothProgressShader = SmoothProgressShader.NONE,
 ) : Comparable<HudShader> {
     companion object {
         private val comparator = Comparator.comparing { s: HudShader ->
@@ -23,6 +26,12 @@ data class HudShader(
             s.opacity
         }.thenComparing { s: HudShader ->
             s.property
+        }.thenComparing { s: HudShader ->
+            s.smoothProfile
+        }.thenComparing { s: HudShader ->
+            s.smoothIndex
+        }.thenComparing { s: HudShader ->
+            s.smoothProgress
         }
     }
 
@@ -36,7 +45,9 @@ data class HudShader(
         layer,
         0,
         opacity * otherOpacity,
-        property
+        property,
+        smoothProfile,
+        smoothIndex
     )
 
     fun toFancyHead() = HudShader(
@@ -45,6 +56,8 @@ data class HudShader(
         layer + 1,
         0x8F shl 24,
         opacity,
-        property
+        property,
+        smoothProfile,
+        smoothIndex
     )
 }

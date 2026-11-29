@@ -32,16 +32,25 @@ public enum NMSVersion {
      */
     V26_R1(84),
     /**
-     * 26.2-26.3
+     * 26.2
      */
-    V26_R2(97)
+    V26_R2(88),
+    /** Minecraft 26.3 uses resource pack format 97.1. */
+    V26_R3(97, 1)
     ;
     /**
      * That client version's resource pack mcmeta version.
      */
     private final int metaVersion;
 
+    private final int metaMinorVersion;
+
     NMSVersion(int metaVersion) {
+        this(metaVersion, 0);
+    }
+
+    NMSVersion(int metaVersion, int metaMinorVersion) {
         this.metaVersion = metaVersion;
+        this.metaMinorVersion = metaMinorVersion;
     }
 }

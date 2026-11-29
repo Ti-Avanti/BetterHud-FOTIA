@@ -9,8 +9,11 @@ import kr.toxicity.hud.api.popup.PopupSortType
 import kr.toxicity.hud.api.update.PopupUpdateEvent
 import kr.toxicity.hud.api.update.UpdateEvent
 import kr.toxicity.hud.util.Runner
+import kr.toxicity.hud.util.BOOTSTRAP
+import kr.toxicity.hud.animation.smooth.SmoothMotionState
 import kr.toxicity.hud.util.runByTick
 import java.util.*
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PopupIteratorImpl(
     reason: UpdateEvent,
@@ -25,19 +28,21 @@ class PopupIteratorImpl(
     private val save: Boolean,
     private val push: Boolean,
     private val alwaysCheckCondition: Boolean,
-    private var value: Int,
+    @Volatile private var value: Int,
     private val condition: () -> Boolean,
     private val removeTask: () -> Unit,
 ) : PopupIterator {
     private var tick = 0L
-    private var i = -1
-    private var removal = false
+    @Volatile private var i = -1
+    private val removal = AtomicBoolean(false)
     private val id = UUID.randomUUID()
+    private val motion = SmoothMotionState()
+    private val animationDuration = layouts.maxOfOrNull { it.animationDuration } ?: 1
 
     private val valueMap = run {
         val newReason = PopupUpdateEvent(reason, this)
         layouts.map {
-            it.getComponent(newReason) {
+            it.getComponent(newReason, motion) {
                 tick
             }
         }
@@ -66,12 +71,15 @@ class PopupIteratorImpl(
     override fun getKey(): Any = key
 
     private var _i = -1
+    private var _priority = Int.MIN_VALUE
     private var _mapper = emptyList<Runner<WidthComponent>>()
     override fun next(): List<WidthComponent> {
-        if (_i != i) {
+        if (_i != i || _priority != value) {
             _i = i
+            _priority = value
             refreshMapper()
         }
+        motion.update(BOOTSTRAP.shaderGameTime(player), if (_priority >= 0) _priority else _i, tick, animationDuration, parent.maxStack)
         val r = _mapper.map {
             it()
         }
@@ -79,16 +87,14 @@ class PopupIteratorImpl(
         return r
     }
 
-    override fun markedAsRemoval(): Boolean = removal
+    override fun markedAsRemoval(): Boolean = removal.get()
     override fun remove() {
-        removal = true
-        removeTask()
+        if (removal.compareAndSet(false, true)) removeTask()
     }
 
     override fun getPriority(): Int = value
     override fun setPriority(priority: Int) {
         value = priority
-        if (value >= 0) refreshMapper()
     }
     override fun name(): String = name
     override fun equals(other: Any?): Boolean {
@@ -113,7 +119,7 @@ class PopupIteratorImpl(
             runByTick(parent.tick(), when (parent.frameType()) {
                 GLOBAL -> { { player.tick } }
                 LOCAL -> { { tick } }
-            }, it(player, if (value >= 0) value else _i))
+            }, it(player, if (_priority >= 0) _priority else _i))
         }
     }
 }

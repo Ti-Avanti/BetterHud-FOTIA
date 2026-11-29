@@ -12,6 +12,7 @@ import kr.toxicity.hud.image.LocatedImage
 import kr.toxicity.hud.layout.HudLayout
 import kr.toxicity.hud.location.PixelLocation
 import kr.toxicity.hud.pack.PackGenerator
+import kr.toxicity.hud.pack.optimization.PackOptimization
 import kr.toxicity.hud.resource.GlobalResource
 import kr.toxicity.hud.text.BackgroundKey
 import kr.toxicity.hud.text.HudTextArray
@@ -230,6 +231,8 @@ object TextManagerImpl : BetterHudManager, TextManager {
 
 
     override fun preReload() {
+        PackOptimization.reload()
+        kr.toxicity.hud.animation.smooth.SmoothAnimationSettings.reload()
         fontIndex = 0
         textMap.clear()
         textWidthMap.clear()
@@ -512,7 +515,7 @@ object TextManagerImpl : BetterHudManager, TextManager {
                         }
                     }
 
-                    PackGenerator.addTask(imageSaveFolder + name) {
+                    PackGenerator.addFontPage(imageSaveFolder + name) {
                         file.toByteArray()
                     }
                     textArray += HudTextArray(
@@ -653,7 +656,7 @@ object TextManagerImpl : BetterHudManager, TextManager {
                                 pair.codepoint.parseChar()
                             })
                         }
-                        PackGenerator.addTask(imageSaveFolder + name) {
+                        PackGenerator.addFontPage(imageSaveFolder + name) {
                             BufferedImage(w * list.size.coerceAtMost(CHAR_LENGTH), h * (((list.size - 1) / CHAR_LENGTH) + 1), BufferedImage.TYPE_INT_ARGB).apply {
                                 createGraphics().run {
                                     composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER)

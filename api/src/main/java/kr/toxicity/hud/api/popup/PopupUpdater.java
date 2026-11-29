@@ -6,7 +6,7 @@ package kr.toxicity.hud.api.popup;
 public interface PopupUpdater {
     /**
      * Tries to update.
-     * @return whether updating is success
+     * @return whether this iterator is still attached to the player's current group and was updated
      */
     boolean update();
 

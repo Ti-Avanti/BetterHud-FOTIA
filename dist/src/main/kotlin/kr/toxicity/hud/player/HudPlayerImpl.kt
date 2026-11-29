@@ -10,9 +10,12 @@ import kr.toxicity.hud.api.player.HudPlayerHead
 import kr.toxicity.hud.api.player.PointedLocation
 import kr.toxicity.hud.api.popup.PopupIteratorGroup
 import kr.toxicity.hud.api.popup.PopupUpdater
+import kr.toxicity.hud.popup.PopupGroupRegistry
 import kr.toxicity.hud.manager.*
+import kr.toxicity.hud.animation.smooth.SmoothAnimationSettings
 import kr.toxicity.hud.util.*
 import net.kyori.adventure.bossbar.BossBar
+import net.kyori.adventure.text.Component
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.collections.forEach
 
@@ -22,6 +25,8 @@ abstract class HudPlayerImpl : HudPlayer {
 
     private var tick = 0L
     private var last: WidthComponent = EMPTY_WIDTH_COMPONENT
+    private var sentComponent: Component? = null
+    private var sentColor: BossBar.Color? = null
     private var additionalComp: WidthComponent? = null
     private val variable = ConcurrentHashMap<String, String>()
     private val popupGroup = ConcurrentHashMap<String, PopupIteratorGroup>()
@@ -112,17 +117,8 @@ abstract class HudPlayerImpl : HudPlayer {
                     "Unable to update ${k}."
                 }.getOrDefault(true)
             }
-            val popupGroupIterator = popupGroup.values.iterator()
-            while (popupGroupIterator.hasNext()) {
-                val next = popupGroupIterator.next()
-                if (next.index == 0) {
-                    popupGroupIterator.remove()
-                    continue
-                }
-                val comp = next.next()
-                if (comp.isEmpty()) {
-                    popupGroupIterator.remove()
-                } else compList += comp
+            popupGroup.forEach { (name, group) ->
+                compList += PopupGroupRegistry.render(popupGroup, name, group)
             }
         }
         if (compList.isNotEmpty() || additionalComp != null) {
@@ -136,11 +132,24 @@ abstract class HudPlayerImpl : HudPlayer {
             }
             last = comp.finalizeFont()
 
-            VOLATILE_CODE.showBossBar(this, color ?: ShaderManagerImpl.barColor, comp.component.build().compact())
-        } else VOLATILE_CODE.showBossBar(this, color ?: ShaderManagerImpl.barColor, EMPTY_COMPONENT)
+            send(comp.component.build().compact())
+        } else {
+            last = EMPTY_WIDTH_COMPONENT
+            send(EMPTY_COMPONENT)
+        }
+    }
+
+    private fun send(component: Component) {
+        val color = color ?: ShaderManagerImpl.barColor
+        if (SmoothAnimationSettings.suppressUnchangedPackets && color == sentColor && component == sentComponent) return
+        VOLATILE_CODE.showBossBar(this, color, component)
+        sentComponent = component
+        sentColor = color
     }
 
     override fun reload() {
+        sentComponent = null
+        sentColor = null
         autoSave.restart()
         locationProvide.restart()
         startTick()

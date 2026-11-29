@@ -18,7 +18,8 @@ class ImageElement(
     override val id: String,
     val image: List<NamedLoadedImage>,
     val type: ImageType,
-    setting: YamlObject
+    setting: YamlObject,
+    val leftToRight: Boolean = false
 ) : HudElement, ConditionSource by ConditionSource.Impl(setting), PlaceholderSource by PlaceholderSource.Impl(setting) {
     val listener = setting["listener"]?.asObject()?.let {
         ListenerManagerImpl.getListener(it)

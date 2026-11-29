@@ -19,6 +19,7 @@ import kr.toxicity.hud.placeholder.PlaceholderSource
 import kr.toxicity.hud.resource.GlobalResource
 import kr.toxicity.hud.util.*
 import java.util.*
+import java.util.concurrent.atomic.AtomicInteger
 
 class PopupImpl(
     override val id: String,
@@ -142,7 +143,7 @@ class PopupImpl(
         if (keyMapping) {
             player.popupKeyMap[reason.key]?.let {
                 if (it.update()) return null
-                else player.popupKeyMap.remove(reason.key)
+                else player.popupKeyMap.remove(reason.key, it)
             }
         }
         return show0(reason, player)?.apply {
@@ -153,9 +154,6 @@ class PopupImpl(
     }
     private fun show0(reason: UpdateEvent, player: HudPlayer): PopupUpdater? {
         val key = reason.key
-        val get = player.popupGroupIteratorMap.computeIfAbsent(group) {
-            PopupIteratorGroupImpl()
-        }
         val buildCondition = conditions build reason
         if (!buildCondition(player)) return null
         var updater = {
@@ -165,19 +163,20 @@ class PopupImpl(
         }
         if (duration > 0) {
             val old = cond
-            var i = 0
+            val i = AtomicInteger()
             val old2 = updater
             updater = {
-                i = 0
+                i.set(0)
                 old2()
             }
             cond = {
-                ++i < duration && old()
+                i.incrementAndGet() < duration && old()
             }
         }
         val value = index?.invoke(reason)?.invoke(player) ?: -1
+        lateinit var handle: PopupUpdater
         val remove0 = {
-            player.popupKeyMap.remove(key)
+            player.popupKeyMap.remove(key, handle)
             Unit
         }
         val iterator = PopupIteratorImpl(
@@ -197,22 +196,24 @@ class PopupImpl(
             cond,
             remove0
         )
-        get.addIterator(iterator)
-        return object : PopupUpdater {
+        var attached: kr.toxicity.hud.api.popup.PopupIteratorGroup? = null
+        handle = object : PopupUpdater {
             override fun update(): Boolean {
-                if (iterator.markedAsRemoval()) return false
-                updater()
-                return true
+                val current = attached ?: return false
+                return PopupGroupRegistry.update(player.popupGroupIteratorMap, group, current, iterator, updater)
             }
             override fun remove() {
-                iterator.remove()
-                if (get.index == 0) player.popupGroupIteratorMap.remove(group)
+                val current = attached
+                if (current == null) iterator.remove()
+                else PopupGroupRegistry.remove(player.popupGroupIteratorMap, group, current, iterator)
             }
             override fun getIndex(): Int = iterator.index
             override fun setIndex(index: Int) {
                 iterator.priority = index.coerceAtMost(iterator.maxIndex)
             }
         }
+        attached = PopupGroupRegistry.attach(player.popupGroupIteratorMap, group, iterator) ?: return null
+        return handle
     }
 
     override fun equals(other: Any?): Boolean {

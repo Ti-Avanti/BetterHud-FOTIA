@@ -51,14 +51,16 @@ data class PackMeta(
                 Pack(
                     BOOTSTRAP.mcmetaVersion(),
                     "BetterHud's default resource pack.",
-                    VersionRange(9, BOOTSTRAP.mcmetaVersion()),
-                    VersionFormat(9),
-                    VersionFormat(BOOTSTRAP.mcmetaVersion())
+                    VersionRange(PackOverlay.entries.first().minVersion, PackOverlay.entries.last().maxVersion),
+                    VersionFormat(PackOverlay.entries.first().minVersion, PackOverlay.entries.first().minMinorVersion),
+                    VersionFormat(PackOverlay.entries.last().maxVersion, PackOverlay.entries.last().maxMinorVersion)
                 ),
                 Overlay(PackOverlay.entries.map {
                     OverlayEntry(
                         VersionRange(it.minVersion, it.maxVersion),
-                        it.overlayName
+                        it.overlayName,
+                        VersionFormat(it.minVersion, it.minMinorVersion),
+                        VersionFormat(it.maxVersion, it.maxMinorVersion)
                     )
                 })
             )

@@ -1,0 +1,11 @@
+name: PackLoadProbe
+version: 1.0.0
+main: gg.fotia.hudbench.PackLoadProbe
+api-version: '1.21'
+softdepend: [PlaceholderAPI, BetterHud, BetterHudBridge]
+commands:
+  packbench:
+    permission: packbench.admin
+permissions:
+  packbench.admin:
+    default: op

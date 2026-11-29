@@ -6,12 +6,17 @@ import kr.toxicity.hud.api.plugin.ReloadInfo
 import kr.toxicity.hud.configuration.PluginConfiguration
 import kr.toxicity.hud.pack.PackGenerator
 import kr.toxicity.hud.pack.PackOverlay
+import kr.toxicity.hud.pack.optimization.SharedTextRendering
 import kr.toxicity.hud.resource.GlobalResource
 import kr.toxicity.hud.shader.HudShader
+import kr.toxicity.hud.shader.HudShaderAddress
+import kr.toxicity.hud.shader.SmoothAnimationShader
+import kr.toxicity.hud.shader.SmoothProgressShader
 import kr.toxicity.hud.util.*
 import net.kyori.adventure.bossbar.BossBar
 import java.awt.image.BufferedImage
 import java.io.File
+import java.security.MessageDigest
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
@@ -132,8 +137,27 @@ object ShaderManagerImpl : BetterHudManager, ShaderManager {
         }
     }
 
+    private fun compactSmoothShaders(): TreeMap<HudShader, MutableList<(Int) -> Unit>> {
+        val progressVariants = TreeMap<HudShader, HudShader>()
+        hudShaders.keys.forEach { shader ->
+            if (shader.smoothProfile > 0 && shader.smoothProgress.width > 0)
+                progressVariants.putIfAbsent(shader.copy(smoothProgress = SmoothProgressShader.NONE), shader)
+        }
+        val result = TreeMap<HudShader, MutableList<(Int) -> Unit>>()
+        hudShaders.forEach { (shader, consumers) ->
+            // 裁剪参数只由进度条标记启用；普通字形可共用相同的渲染编号。
+            val shared = progressVariants[shader] ?: shader
+            result.computeIfAbsent(shared) { ArrayList() }.addAll(consumers)
+        }
+        return result
+    }
+
     private fun compileShader(resource: GlobalResource) {
-        compiledLayout = hudShaders.entries.foldIndexed(arrayListOf()) { index, arr, entry ->
+        val shaders = compactSmoothShaders()
+        require(shaders.size <= HudShaderAddress.MAX_ID) {
+            "HUD shader count ${shaders.size} exceeds the encoded limit ${HudShaderAddress.MAX_ID}"
+        }
+        compiledLayout = shaders.entries.foldIndexed(arrayListOf()) { index, arr, entry ->
             val shader = entry.key
             val id = index + 1
             arr.add("case ${id}:")
@@ -151,14 +175,30 @@ object ShaderManagerImpl : BetterHudManager, ShaderManager {
             if (shader.gui.x != 0.0) arr.add("    xGui = ui.x * ${shader.gui.x.toFloat()} / 100.0;")
             if (shader.gui.y != 0.0) arr.add("    yGui = ui.y * ${shader.gui.y.toFloat()} / 100.0;")
             if (shader.layer != 0) arr.add("    layer = ${shader.layer};")
+            if (shader.outline != 0) {
+                arr.add("#ifdef FOTIA_LEGACY_HUD_OUTLINE")
+                arr.add("    outline = true;")
+                arr.add("#endif")
+            }
+            if (shader.smoothProfile > 0) {
+                arr.add("    smoothProfile = ${shader.smoothProfile};")
+                arr.add("    smoothIndex = ${shader.smoothIndex};")
+                val bar = shader.smoothProgress
+                if (bar.width > 0) {
+                    arr.add("    smoothBarX = ${bar.x}.0; smoothBarWidth = ${bar.width}.0; smoothBarTicks = ${bar.ticks}.0;")
+                    arr.add("    smoothBarTint = vec3(${bar.tint ushr 16 and 255}.0, ${bar.tint ushr 8 and 255}.0, ${bar.tint and 255}.0) / 255.0;")
+                }
+            }
             arr.add("    break;")
             entry.value.forEach {
                 it(id)
             }
             arr
         }
+        SharedTextRendering.compile(resource)
+        SmoothAnimationShader.compile(resource)
         for (overlay in PackOverlay.entries) {
-            loadShaders(overlay).forEach { (key, byte) ->
+            loadShaders(overlay, shaders.size).forEach { (key, byte) ->
                 val path = resource.core + key
                 PackGenerator.addTask(listOf(overlay.overlayName) + path) {
                     byte
@@ -169,14 +209,34 @@ object ShaderManagerImpl : BetterHudManager, ShaderManager {
         hudShaders.clear()
     }
 
-    private fun loadShaders(overlay: PackOverlay): List<Pair<String, ByteArray>> {
+    private fun shaderTemplate(type: ShaderType, overlay: PackOverlay): List<String> {
+        val lines = type.lines(overlay.overlayName)
+        if (type != ShaderType.TEXT_VERTEX || overlay != PackOverlay.V1_21_6) return lines
+
+        // 仅替换上游 2.2.0 原样导出的旧模板，保留管理员自定义的着色器。
+        val digest = MessageDigest.getInstance("SHA-256").digest(lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+        if (HexFormat.of().formatHex(digest) != "86a5abaa08197e2c6fce0c7caf7c3a6fa59327e275266fe3a23182b9ec0b52d8") return lines
+        return BOOTSTRAP.resource("shaders/${overlay.overlayName}/text.vsh")
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readLines() } ?: lines
+    }
+
+    private fun loadShaders(overlay: PackOverlay, lastId: Int): List<Pair<String, ByteArray>> {
         val shaders = ShaderType.entries.map {
-            it to it.lines(overlay.overlayName)
+            val lines = shaderTemplate(it, overlay)
+            it to if (it == ShaderType.TEXT_VERTEX)
+                SmoothAnimationShader.prepare(HudShaderAddress.vertexSource(lines, lastId), overlay == PackOverlay.V26_3)
+            else SmoothAnimationShader.prepareFragment(lines, overlay == PackOverlay.V26_3)
         }
         return shaders.map { (key, args) ->
             val tagSupplier = (tagSupplierMap[key] ?: EMPTY_SUPPLIER).get()
             val bytes = buildString {
                 args.forEach write@ { string ->
+                    // 在现有模板的 HUD 解码点插入共享字体地址解码，保留管理员其他修改。
+                    if (string.trim() == "int id = bit - (1 << MAX_BIT);") {
+                        appendLine(string)
+                        SharedTextRendering.shaderLines().forEach { appendLine(it) }
+                        return@write
+                    }
                     var s = string
                     if (s.startsWith("//")) {
                         val get = s.substringBefore(' ')

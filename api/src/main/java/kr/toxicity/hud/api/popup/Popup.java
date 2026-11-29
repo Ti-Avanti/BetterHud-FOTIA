@@ -37,11 +37,13 @@ public interface Popup extends HudObject {
      * @return whether to success
      */
     default boolean hide(@NotNull HudPlayer player) {
-        var group = player.getPopupGroupIteratorMap().remove(getGroupName());
-        if (group != null) {
+        boolean[] removed = {false};
+        player.getPopupGroupIteratorMap().computeIfPresent(getGroupName(), (name, group) -> {
             group.clear();
-            return true;
-        } else return false;
+            removed[0] = true;
+            return null;
+        });
+        return removed[0];
     }
 
     /**

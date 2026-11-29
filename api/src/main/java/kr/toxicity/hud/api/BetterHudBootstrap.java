@@ -152,6 +152,12 @@ public interface BetterHudBootstrap {
      */
     int mcmetaVersion();
 
+    /** Resource pack format minor component; older platforms default to zero. */
+    default int mcmetaMinorVersion() { return 0; }
+
+    /** Thread-safe world game-time snapshot for client shader animation, or -1 if unavailable. */
+    default long shaderGameTime(@NotNull HudPlayer player) { return -1; }
+
     /**
      * Finds some world by given name.
      * @param name world name

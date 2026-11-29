@@ -9,6 +9,7 @@ import kr.toxicity.hud.manager.PlayerHeadManager
 import kr.toxicity.hud.manager.ShaderManagerImpl
 import kr.toxicity.hud.manager.TextManagerImpl
 import kr.toxicity.hud.shader.HudShader
+import kr.toxicity.hud.shader.HudShaderAddress
 import kr.toxicity.hud.text.BackgroundKey
 
 
@@ -18,7 +19,7 @@ const val HUD_ADD_HEIGHT = (1 shl HUD_DEFAULT_BIT - 1) - 1
 
 fun createAscent(shader: HudShader, y: Int, consumer: (Int) -> Unit) {
     ShaderManagerImpl.addHudShader(shader) { id ->
-        consumer(-((id + (1 shl HUD_MAX_BIT) shl HUD_DEFAULT_BIT) + HUD_ADD_HEIGHT + y))
+        consumer(-((HudShaderAddress.band(id) shl HUD_DEFAULT_BIT) + HUD_ADD_HEIGHT + y))
     }
 }
 

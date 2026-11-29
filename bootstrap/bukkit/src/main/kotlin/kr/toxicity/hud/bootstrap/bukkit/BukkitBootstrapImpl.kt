@@ -71,6 +71,7 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
 
     private val scheduler = if (isFolia) PaperScheduler(this) else BukkitScheduler(this)
     private val updateTask = ArrayList<PlaceholderTask>()
+    private val shaderClock = BukkitShaderClock()
     private val minecraftVersion by lazy {
         Bukkit.getBukkitVersion()
             .substringBefore('-')
@@ -180,13 +181,15 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
     override fun jarFile(): File = file
     override fun core(): BetterHud = core
     override fun version(): String = description.version
+    override fun shaderGameTime(player: HudPlayer): Long = shaderClock.time(player.uuid())
 
     var skipInitialReload = false
 
     override fun onLoad() {
         val pluginManager = Bukkit.getPluginManager()
         nms = when (minecraftVersion) {
-            MinecraftVersion.V26_2, MinecraftVersion.V26_3 -> kr.toxicity.hud.nms.v26_R2.NMSImpl()
+            MinecraftVersion.V26_3 -> kr.toxicity.hud.nms.v26_R3.NMSImpl()
+            MinecraftVersion.V26_2 -> kr.toxicity.hud.nms.v26_R2.NMSImpl()
             MinecraftVersion.V26_1, MinecraftVersion.V26_1_1, MinecraftVersion.V26_1_2 -> kr.toxicity.hud.nms.v26_R1.NMSImpl()
             MinecraftVersion.V1_21_11 -> kr.toxicity.hud.nms.v1_21_R7.NMSImpl()
             MinecraftVersion.V1_21_9, MinecraftVersion.V1_21_10 -> kr.toxicity.hud.nms.v1_21_R6.NMSImpl()
@@ -194,7 +197,7 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
             MinecraftVersion.V1_21_5 -> kr.toxicity.hud.nms.v1_21_R4.NMSImpl()
             MinecraftVersion.V1_21_4 -> kr.toxicity.hud.nms.v1_21_R3.NMSImpl()
             else -> {
-                warn("Unsupported minecraft version: $minecraftVersion")
+                logger.warning("Unsupported minecraft version: $minecraftVersion")
                 pluginManager.disablePlugin(this)
                 return
             }
@@ -205,7 +208,12 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
     private var latest = emptyList<Component>()
 
     override fun onEnable() {
+        if (!::nms.isInitialized) {
+            server.pluginManager.disablePlugin(this)
+            return
+        }
         nms.handleReloadCommand(CommandManager.module)
+        if (!isFolia) shaderClock.start(this)
         val pluginManager = Bukkit.getPluginManager()
         audiences
         if (pluginManager.isPluginEnabled("GPS")) PlayerManagerImpl.addLocationProvider(GPSLocationProvider())
@@ -246,8 +254,7 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
                 }
                 .build())
         }
-        ModuleManager.start()
-        CompatibilityManager.start()
+        BukkitIntegrations.start()
         Bukkit.getOnlinePlayers().forEach {
             register(it)
         }
@@ -274,6 +281,8 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
     }
 
     override fun onDisable() {
+        if (!::nms.isInitialized) return
+        shaderClock.close()
         core.end()
         audiences.close()
         metrics?.shutdown()
@@ -331,6 +340,7 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
 
     override fun minecraftVersion(): MinecraftVersion = minecraftVersion
     override fun mcmetaVersion(): Int = nms.version.metaVersion
+    override fun mcmetaMinorVersion(): Int = nms.version.metaMinorVersion
     override fun triggerListener(): Listener = listener
 
     override fun world(name: String): WorldWrapper? {

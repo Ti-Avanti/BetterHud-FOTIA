@@ -1,0 +1,20 @@
+# 原版客户端逐帧动画；修改后执行 /hud reload 并让客户端重新加载生成的资源包。
+# 仅对下方列出的弹窗启用；未支持的布局、颜色或平台自动使用原有动画。
+enabled: true
+popups: ['fotiacustomitems_cooldowns*', 'fbr_airdrop*', 'fotia_airdrop*']
+
+# 为数据包预留的显示延迟，单位为游戏刻；不改变服务器冷却和空投计时。
+presentation-delay-ticks: 1
+# 上游已按游戏刻更新换位坐标，此处在相邻坐标之间连续插值。
+position-interpolation-ticks: 1
+# 内容与颜色完全不变时跳过重复 BossBar 数据包，客户端继续播放当前动画。
+suppress-unchanged-packets: true
+
+# 额外文字颜色。原版 16 色和 BetterHud 配置内的十六进制颜色会自动收集。
+# 最多 128 色；动态占位符使用未列出的颜色时，该行保留原有渲染，绝不替换成近似色。
+colors: ['#FFE0A0', '#C4CDD8', '#DDE5EF']
+
+# 满宽纹理在客户端连续裁剪；数值仍由原有 listener 提供。
+progress:
+  fci_cd_fill: 1
+  fbr_airdrop_fill: 4

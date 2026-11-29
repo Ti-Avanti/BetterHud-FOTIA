@@ -47,7 +47,11 @@ void main() {
     vec2 uiScreen = ui / ScreenSize;
     vec3 color = Color.xyz;
     applyColor = 0;
+#ifdef IS_SEE_THROUGH
     vertexColor = Color;
+#else
+    vertexColor = Color * texelFetch(Sampler2, UV2 / 16, 0);
+#endif
     if (pos.y >= ui.y && ProjMat[3].x == -1) {
         int bit = int(pos.y) >> HEIGHT_BIT;
 
