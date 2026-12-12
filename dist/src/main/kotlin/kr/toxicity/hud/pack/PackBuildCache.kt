@@ -37,11 +37,21 @@ internal class PackBuildCache(target: File, files: Map<String, ByteArray>, optio
 
     fun current() = Files.exists(destination) && Files.isRegularFile(marker) && Files.readString(marker) == hash
 
+    fun matchesZip(previous: PackUUID?): Boolean {
+        if (previous == null || !Files.isRegularFile(destination)) return false
+        val digest = MessageDigest.getInstance("SHA-1")
+        Files.newInputStream(destination).buffered().use { stream ->
+            java.security.DigestInputStream(stream, digest).transferTo(java.io.OutputStream.nullOutputStream())
+        }
+        return digest.digest().contentEquals(previous.digest)
+    }
+
     fun commit() = replace(marker) { Files.writeString(it, hash) }
 
     fun replaceAtomically(write: (Path) -> Unit) = replace(destination, write)
 
     private fun replace(path: Path, write: (Path) -> Unit) {
+        Files.createDirectories(path.parent)
         val staging = Files.createTempFile(path.parent, ".betterhud-", ".tmp")
         try {
             write(staging)

@@ -8,11 +8,13 @@ import kr.toxicity.hud.api.popup.PopupSortType
 class PopupIteratorGroupImpl : PopupIteratorGroup {
     // 索引会随推入和清理变化，不能用它作为 TreeSet 的元素身份。
     private val source = ArrayList<PopupIterator>()
+    private val members = java.util.IdentityHashMap<PopupIterator, Boolean>()
+    private var snapshot: List<PopupIterator>? = null
 
     override fun addIterator(iterator: PopupIterator) {
         synchronized(source) {
             source.toList().filter { it.markedAsRemoval() }.forEach(::removeLocked)
-            if (iterator.markedAsRemoval() || source.any { it === iterator }) return
+            if (iterator.markedAsRemoval() || members.containsKey(iterator)) return
             if (iterator.isUnique && source.any { it.name() == iterator.name() }) {
                 iterator.remove()
                 return
@@ -28,17 +30,21 @@ class PopupIteratorGroupImpl : PopupIteratorGroup {
                 val shift = iterator.index - iterator.parent().maxStack + 1
                 source.filter { it.priority < 0 }.forEach { it.index -= shift }
                 val displaced = source.filter { it.index < 0 }
-                source.removeAll(displaced.toSet())
+                displaced.forEach { members.remove(it) }
+                source.removeIf { !members.containsKey(it) }
+                snapshot = null
                 displaced.forEach { it.remove() }
                 iterator.index -= shift
             }
+            members[iterator] = true
+            snapshot = null
             source.add(iterator)
             source.sortBy { it.index }
         }
     }
 
     fun containsIterator(iterator: PopupIterator): Boolean = synchronized(source) {
-        !iterator.markedAsRemoval() && source.any { it === iterator }
+        !iterator.markedAsRemoval() && members.containsKey(iterator)
     }
 
     fun removeIterator(iterator: PopupIterator) {
@@ -49,7 +55,9 @@ class PopupIteratorGroupImpl : PopupIteratorGroup {
         val position = source.indexOfFirst { it === iterator }
         if (position >= 0) {
             source.removeAt(position)
-            source.drop(position).forEach { it.index-- }
+            members.remove(iterator)
+            snapshot = null
+            for (i in position until source.size) source[i].index--
         }
         iterator.remove()
     }
@@ -58,14 +66,16 @@ class PopupIteratorGroupImpl : PopupIteratorGroup {
         synchronized(source) {
             val removed = source.toList()
             source.clear()
+            members.clear()
+            snapshot = null
             removed.forEach { it.remove() }
         }
     }
 
     override fun next(): List<WidthComponent> {
         val result = ArrayList<WidthComponent>()
-        val snapshot = synchronized(source) { source.toList() }
-        snapshot.forEach { iterator ->
+        val current = synchronized(source) { snapshot ?: source.toList().also { snapshot = it } }
+        current.forEach { iterator ->
             if (!containsIterator(iterator)) {
                 removeIterator(iterator)
                 return@forEach
@@ -77,7 +87,10 @@ class PopupIteratorGroupImpl : PopupIteratorGroup {
                 !iterator.available() -> true
                 else -> {
                     val rendered = iterator.next()
-                    if (containsIterator(iterator)) result.addAll(rendered)
+                    if (containsIterator(iterator)) {
+                        result.addAll(rendered)
+                        if (iterator is PopupIteratorImpl) iterator.confirmAfterFrame(this, rendered)
+                    }
                     false
                 }
             }

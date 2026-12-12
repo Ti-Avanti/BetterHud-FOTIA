@@ -14,7 +14,10 @@ object PackOptimization {
     private var subset = false
     private var deduplicate = false
     private var share = false
-    private var compactPages = false
+    var compactPages = false
+        private set
+    var cachedFonts = 0
+        private set
 
     fun reload() {
         usage.clear()
@@ -26,6 +29,7 @@ object PackOptimization {
         deduplicate = enabled && yaml.getAsBoolean("deduplicate-font-textures", true)
         share = enabled && yaml.getAsBoolean("share-identical-fonts", true)
         compactPages = enabled && yaml.getAsBoolean("compact-font-pages", true)
+        cachedFonts = if (enabled) yaml.getAsInt("cached-fonts", 4).coerceIn(0, 16) else 0
         val sets = HashMap<String, BitSet>()
         yaml["character-sets"]?.asObject()?.forEach { (name, element) ->
             val section = element.asObject()

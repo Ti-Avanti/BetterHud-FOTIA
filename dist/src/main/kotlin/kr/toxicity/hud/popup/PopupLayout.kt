@@ -59,17 +59,9 @@ class PopupLayout(
 
     fun getComponent(reason: UpdateEvent, motion: SmoothMotionState? = null, frameSupplier: (HudPlayer) -> Long = { it.tick }): (HudPlayer, Int) -> Runner<WidthComponent> {
         val build = layout.conditions build reason
-        val map = groups.map {
-            it.getComponent(reason, motion, frameSupplier).let { componentBuilder ->
-                { player: HudPlayer ->
-                    if (build(player)) componentBuilder(player) else Runner {
-                        EMPTY_WIDTH_COMPONENT
-                    }
-                }
-            }
-        }
         return { player, index ->
-            map[index](player)
+            if (build(player)) groups[index].getComponent(reason, motion, frameSupplier)(player)
+            else Runner { EMPTY_WIDTH_COMPONENT }
         }
     }
 
@@ -83,10 +75,11 @@ class PopupLayout(
                 val frame = {
                     frameSupplier(p)
                 }
-                val m = elements.map {
-                    it.getComponent(reason, frame)(p)
+                // 平滑通道可用时无需为所有离散帧绑定玩家、监听器和文本提供器。
+                val continuous = if (motion == null) null else smooth?.getComponent(reason, frame)?.invoke(p)
+                val fallback by lazy(LazyThreadSafetyMode.NONE) {
+                    elements.map { it.getComponent(reason, frame)(p) }
                 }
-                val continuous = smooth?.getComponent(reason, frame)?.invoke(p)
                 Runner {
                     val state = motion?.frame
                     if (state != null && continuous != null) {
@@ -94,8 +87,8 @@ class PopupLayout(
                             val component = continuous()
                             if (SmoothRenderContext.current()?.supported == true)
                                 SmoothComponentCodec.encode(component, state, checkNotNull(smooth).ownedFonts) else null
-                        } ?: layout.animation.type.choose(m, frame())()
-                    } else layout.animation.type.choose(m, frame())()
+                        } ?: layout.animation.type.choose(fallback, frame())()
+                    } else layout.animation.type.choose(fallback, frame())()
                 }
             }
         }

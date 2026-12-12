@@ -23,6 +23,13 @@ abstract class HudPlayerImpl : HudPlayer {
     private val locationSet = HashSet<PointedLocation>()
     private val componentMap = ConcurrentHashMap<HudObject.Identifier, HudComponentSupplier<*>>()
 
+    @Volatile internal var stablePlaceholders: Map<String, String> = emptyMap()
+        private set
+
+    fun publishPlaceholders(values: Map<String, String>) {
+        if (values != stablePlaceholders) stablePlaceholders = values.toMap()
+    }
+
     private var tick = 0L
     private var last: WidthComponent = EMPTY_WIDTH_COMPONENT
     private var sentComponent: Component? = null
@@ -104,6 +111,11 @@ abstract class HudPlayerImpl : HudPlayer {
 
     @Synchronized
     final override fun update() {
+        if (PLUGIN.isOnReload) return
+        HudRenderFrame.render(this) { drawFrame() }
+    }
+
+    private fun drawFrame() {
         updatePlaceholder()
         tick++
         val compList = ArrayList<WidthComponent>()
@@ -147,7 +159,9 @@ abstract class HudPlayerImpl : HudPlayer {
         sentColor = color
     }
 
+    @Synchronized
     override fun reload() {
+        stablePlaceholders = emptyMap()
         sentComponent = null
         sentColor = null
         autoSave.restart()

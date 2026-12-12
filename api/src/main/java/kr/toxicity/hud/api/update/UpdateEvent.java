@@ -46,4 +46,13 @@ public interface UpdateEvent {
     default @NotNull UpdateEvent source() {
         return this;
     }
+
+    /** Opt in to render notifications for this popup instance. */
+    default boolean tracksPopupFrames() { return false; }
+
+    /**
+     * Called after a non-empty frame was composed and submitted, including unchanged frames.
+     * Runs on the HUD render thread. This is not a network acknowledgement.
+     */
+    default void onPopupRendered() {}
 }

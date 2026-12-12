@@ -85,9 +85,7 @@ class TextRenderer(
 
             var widthComp = EMPTY_WIDTH_COMPONENT
 
-            val compList = buildPattern(targetHudPlayer)
-                .parseToComponent()
-                .split(splitOption, widthViewer)
+            val compList = parsedText(buildPattern(targetHudPlayer)).split(splitOption, widthViewer)
             var max = 0
             compList.forEachIndexed { index, comp ->
                 if (data.font.lastIndex < index) return@forEachIndexed
@@ -173,6 +171,17 @@ class TextRenderer(
             }
         }
         .build()
+
+    // 仅复用解析结果。字号、像素偏移和颜色仍写入各自的 Builder。
+    private data class Parsed(val raw: String, val value: Component)
+    @Volatile private var lastParsed: Parsed? = null
+
+    private fun parsedText(raw: String): Component {
+        lastParsed?.let { if (it.raw == raw) return it.value }
+        val value = raw.parseToComponent()
+        lastParsed = Parsed(raw, value)
+        return value
+    }
 
     private fun String.parseToComponent(): Component {
         var targetString = (if (useLegacyFormat) legacySerializer(this) else Component.text(this))

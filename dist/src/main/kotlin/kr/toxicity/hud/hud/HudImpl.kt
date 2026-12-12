@@ -91,15 +91,32 @@ class HudImpl(
     override fun tick(): Long = tick
 
     private val conditions = section.toConditions(this) build UpdateEvent.EMPTY
+    private val stableConditions = section["conditions"]?.asObject()?.all { (_, entry) ->
+        val condition = entry.asObject()
+        val first = condition["first"]?.asString() ?: return@all false
+        val second = condition["second"]?.asString() ?: return@all false
+        first.startsWith("papi:") && first.removePrefix("papi:") in ConfigManagerImpl.papiFrameCache &&
+            second.length >= 3 && second.first() == '\'' && second.last() == '\'' && '@' !in second
+    } == true
 
     override fun createRenderer(player: HudPlayer): HudComponentSupplier<Hud> {
-        val map = elements.map {
-            it.animationType to it.elements.map { p ->
-                runByTick(tick, { player.tick }, p.getComponent(player))
+        // 首次满足条件时再绑定布局。纯快照条件只在快照变化时重新计算。
+        val map by lazy {
+            elements.map {
+                it.animationType to it.elements.map { p ->
+                    runByTick(tick, { player.tick }, p.getComponent(player))
+                }
             }
         }
+        var previous: Map<String, String>? = null
+        var visible = false
         return HudComponentSupplier.of(this) {
-            if (conditions(player)) map.map { (type, element) ->
+            val values = if (stableConditions) kr.toxicity.hud.player.HudRenderFrame.stableValues(player) else null
+            if (values == null || previous !== values) {
+                visible = (values == null || values.isNotEmpty()) && conditions(player)
+                previous = values
+            }
+            if (visible) map.map { (type, element) ->
                 type.choose(element, player.tick)()
             } else emptyList()
         }

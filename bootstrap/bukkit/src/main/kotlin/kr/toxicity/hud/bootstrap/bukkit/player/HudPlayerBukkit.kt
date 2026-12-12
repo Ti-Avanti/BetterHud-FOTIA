@@ -5,7 +5,7 @@ import kr.toxicity.hud.api.adapter.WorldWrapper
 import kr.toxicity.hud.bootstrap.bukkit.BukkitBootstrapImpl
 import kr.toxicity.hud.player.HudPlayerImpl
 import kr.toxicity.hud.util.BOOTSTRAP
-import kr.toxicity.hud.util.asyncTaskLater
+import kr.toxicity.hud.manager.PlayerManagerImpl
 import net.kyori.adventure.audience.Audience
 import org.bukkit.Bukkit
 import org.bukkit.boss.BossBar
@@ -46,32 +46,36 @@ class HudPlayerBukkit(
         (BOOTSTRAP as BukkitBootstrapImpl).update(this)
     }
 
+    private val bootstrap get() = BOOTSTRAP as BukkitBootstrapImpl
+    private fun connected() = player.isOnline && PlayerManagerImpl.getHudPlayer(player.uniqueId) === this
+
+    fun schedulePlaceholders(action: () -> Unit) {
+        bootstrap.onPlayer(player) { if (connected()) action() }
+    }
+
     override fun reload() {
-        initBossBar {
-            super.reload()
+        bootstrap.onPlayer(player) {
+            if (connected()) initBossBar { super.reload() }
         }
     }
 
     init {
-        initBossBar {
-            inject()
-        }
+        initBossBar { inject() }
     }
 
     private fun initBossBar(action: () -> Unit) {
         val bars = ArrayList<BossBar>()
         for (bossBar in Bukkit.getBossBars()) {
-            if (bossBar.players.any {
-                it.uniqueId == player.uniqueId
-            }) {
+            if (bossBar.players.any { it.uniqueId == player.uniqueId }) {
                 bossBar.removePlayer(player)
                 bars += bossBar
             }
         }
-        action()
-        asyncTaskLater(20) {
-            bars.forEach {
-                it.addPlayer(player)
+        try {
+            action()
+        } finally {
+            if (bars.isNotEmpty()) bootstrap.onPlayer(player, 20) {
+                if (connected()) bars.forEach { it.addPlayer(player) }
             }
         }
     }

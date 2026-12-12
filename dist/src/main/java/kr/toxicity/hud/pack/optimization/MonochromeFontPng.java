@@ -29,28 +29,36 @@ final class MonochromeFontPng {
         if (width <= 0 || height <= 0 || (long) width * height > MAX_PIXELS) return original;
 
         try {
-            byte[] rows = monochromeRows(readPng(original));
-            if (rows == null) return original;
-
-            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
-            Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION);
-            try (var deflate = new DeflaterOutputStream(compressed, deflater)) {
-                deflate.write(rows);
-            } finally {
-                deflater.end();
-            }
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            DataOutputStream png = new DataOutputStream(buffer);
-            png.writeLong(PNG_SIGNATURE);
-            byte[] ihdr = ByteBuffer.allocate(13).putInt(width).putInt(height).put((byte) 1).array();
-            writeChunk(png, 0x49484452, ihdr);
-            writeChunk(png, 0x74524e53, new byte[]{0, 0});
-            writeChunk(png, 0x49444154, compressed.toByteArray());
-            writeChunk(png, 0x49454e44, new byte[0]);
-            return buffer.size() < original.length ? buffer.toByteArray() : original;
+            byte[] packed = encode(readPng(original));
+            return packed != null && packed.length < original.length ? packed : original;
         } catch (IOException e) {
             return original;
         }
+    }
+
+    /** 直接编码已渲染的字形页，彩色和半透明内容交给常规 PNG 编码器。 */
+    static byte[] encode(BufferedImage image) throws IOException {
+        int width = image.getWidth(), height = image.getHeight();
+        if ((long) width * height > MAX_PIXELS) return null;
+        byte[] rows = monochromeRows(image);
+        if (rows == null) return null;
+
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+        Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION);
+        try (var deflate = new DeflaterOutputStream(compressed, deflater)) {
+            deflate.write(rows);
+        } finally {
+            deflater.end();
+        }
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        DataOutputStream png = new DataOutputStream(buffer);
+        png.writeLong(PNG_SIGNATURE);
+        byte[] ihdr = ByteBuffer.allocate(13).putInt(width).putInt(height).put((byte) 1).array();
+        writeChunk(png, 0x49484452, ihdr);
+        writeChunk(png, 0x74524e53, new byte[]{0, 0});
+        writeChunk(png, 0x49444154, compressed.toByteArray());
+        writeChunk(png, 0x49454e44, new byte[0]);
+        return buffer.toByteArray();
     }
 
     private static BufferedImage readPng(byte[] bytes) throws IOException {

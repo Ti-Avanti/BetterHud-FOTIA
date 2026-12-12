@@ -57,7 +57,9 @@ object PlayerManagerImpl : BetterHudManager, PlayerManager {
         locationProviders += provider
     }
 
-    override fun preReload() {
+    override fun preReload() {}
+
+    private fun clearPopups() {
         playerMap.values.forEach {
             it.popupGroupIteratorMap.forEach { value ->
                 value.value.clear()
@@ -71,6 +73,7 @@ object PlayerManagerImpl : BetterHudManager, PlayerManager {
     }
 
     override fun postReload() {
+        clearPopups()
         playerMap.values.forEach(HudPlayer::reload)
     }
 

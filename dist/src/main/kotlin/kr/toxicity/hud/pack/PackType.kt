@@ -2,9 +2,7 @@ package kr.toxicity.hud.pack
 
 import kr.toxicity.hud.manager.ConfigManagerImpl
 import kr.toxicity.hud.util.DATA_FOLDER
-import kr.toxicity.hud.util.forEachAsync
 import kr.toxicity.hud.util.info
-import kr.toxicity.hud.util.subFolder
 import java.io.File
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -12,62 +10,39 @@ import java.nio.file.Files
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.text.DecimalFormat
-import java.util.*
 import java.time.LocalDateTime
-import java.util.function.Function
-import java.util.stream.Collectors
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.io.path.pathString
 
 enum class PackType {
     FOLDER {
-        override fun generate(byteMap: Map<String, ByteArray>): File {
-            if (PackUploader.stop()) info("Resource pack host is stopped.")
-            val file = DATA_FOLDER.parentFile.subFolder(ConfigManagerImpl.buildFolderLocation)
+        override fun generate(byteMap: Map<String, ByteArray>, force: Boolean): File {
+            require(byteMap["pack.mcmeta"]?.isNotEmpty() == true) { "Missing pack.mcmeta" }
+            val file = File(DATA_FOLDER.parentFile, ConfigManagerImpl.buildFolderLocation)
             val cache = PackBuildCache(file, byteMap, ConfigManagerImpl.clearBuildFolder)
-            if (cache.current()) return file
-            val pathMap = run {
-                val after = ConfigManagerImpl.buildFolderLocation + File.separatorChar
-                Files.walk(file.apply {
-                    mkdirs()
-                }.toPath()).use { stream ->
-                    stream.collect(Collectors.toMap(
-                        Function { it.pathString.substringAfter(after) },
-                        Function { it.toFile() },
-                        { _, b -> b },
-                        { TreeMap(Comparator.reverseOrder()) }
-                    ))
+            val folder = PackFolder(file.toPath())
+            if (ConfigManagerImpl.clearBuildFolder) {
+                val root = file.toPath().toAbsolutePath().normalize()
+                require(!DATA_FOLDER.toPath().toAbsolutePath().normalize().startsWith(root)) {
+                    "The build folder cannot contain BetterHud's configuration."
                 }
             }
-            fun String.toFile(): File {
-                val replace = replace('/', File.separatorChar)
-                return synchronized(pathMap) {
-                    pathMap.remove(replace)
-                } ?: File(file, replace).apply {
-                    parentFile.mkdirs()
-                }
+            if (force || !cache.current() || !folder.matches(byteMap)) {
+                folder.publish(byteMap, ConfigManagerImpl.clearBuildFolder, ConfigManagerImpl.namespace, force)
+                cache.commit()
+                info("File packed: ${byteMap.values.sumOf { it.size.toLong() }.mbFormat()}")
             }
-            byteMap.entries.forEachAsync { (path, bytes) ->
-                path.toFile().outputStream().buffered().use {
-                    it.write(bytes)
-                }
-            }
-            if (ConfigManagerImpl.clearBuildFolder) pathMap.entries
-                .asSequence()
-                .filter { (key, _) ->  !key.startsWith("assets/${ConfigManagerImpl.namespace}") }
-                .forEach { (_, value) -> value.delete() }
-            cache.commit()
-            info("File packed: ${byteMap.values.sumOf { it.size.toLong() }.mbFormat()}")
+            if (PackUploader.stop()) info("Resource pack host is stopped.")
             return file
         }
     },
     ZIP {
-        override fun generate(byteMap: Map<String, ByteArray>): File {
+        override fun generate(byteMap: Map<String, ByteArray>, force: Boolean): File {
             val file = File(DATA_FOLDER.parentFile, "${ConfigManagerImpl.buildFolderLocation}.zip")
             val cache = PackBuildCache(file, byteMap, ConfigManagerImpl.enableProtection)
-            if (!cache.current() || PackUUID.previous == null) {
+            require(byteMap["pack.mcmeta"]?.isNotEmpty() == true) { "Missing pack.mcmeta" }
+            if (force || !cache.current() || !cache.matchesZip(PackUUID.previous)) {
                 val digest = MessageDigest.getInstance("SHA-1")
                 cache.replaceAtomically { staging ->
                     Files.newOutputStream(staging).buffered()
@@ -83,10 +58,13 @@ enum class PackType {
                                 zip.closeEntry()
                                 if (ConfigManagerImpl.enableProtection) {
                                     entry.crc = it.value.size.toLong()
-                                    entry.size = BigInteger(it.value).mod(BigInteger.valueOf(Long.MAX_VALUE)).toLong()
+                                    entry.size = BigInteger(1, it.value).mod(BigInteger.valueOf(Long.MAX_VALUE)).toLong()
                                 }
                             }
                         }
+                    java.util.zip.ZipFile(staging.toFile()).use { zip ->
+                        check(zip.size() == byteMap.size && zip.getEntry("pack.mcmeta") != null) { "Incomplete ZIP" }
+                    }
                 }
                 info("Zip packed: ${file.length().mbFormat()}")
                 PackUUID.from(digest).apply {
@@ -100,13 +78,13 @@ enum class PackType {
                     PackUploader.upload(uuid, file.inputStream().buffered().use {
                         it.readAllBytes()
                     })
-                }
+                } else if (PackUploader.stop()) info("Resource pack host is stopped.")
             }
             return file
         }
     },
     NONE {
-        override fun generate(byteMap: Map<String, ByteArray>): File? {
+        override fun generate(byteMap: Map<String, ByteArray>, force: Boolean): File? {
             if (PackUploader.stop()) info("Resource pack host is stopped.")
             return null
         }
@@ -123,5 +101,6 @@ enum class PackType {
 
     }
 
-    abstract fun generate(byteMap: Map<String, ByteArray>): File?
+    fun generate(byteMap: Map<String, ByteArray>) = generate(byteMap, false)
+    abstract fun generate(byteMap: Map<String, ByteArray>, force: Boolean): File?
 }

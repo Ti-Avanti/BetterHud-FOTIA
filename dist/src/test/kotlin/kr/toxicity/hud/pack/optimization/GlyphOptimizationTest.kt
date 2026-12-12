@@ -1,6 +1,9 @@
 package kr.toxicity.hud.pack.optimization
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonParser
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
 import java.util.BitSet
 import kotlin.test.*
 
@@ -60,5 +63,33 @@ class GlyphOptimizationTest {
             "assets/hud/font/a.json" to """{"providers":[{"type":"bitmap","file":"hud:a.png","chars":["A"]},{"type":"bitmap","file":"hud:b.png","chars":["B"]}]}""".toByteArray())
         FontResourcePool.optimize(files, true, true)
         assertTrue(files.containsKey("assets/hud/textures/b.png"))
+    }
+
+    @Test fun fontPagesReuseEncodedDataAndRetainTransparentPixels() {
+        var draws = 0
+        val page = FontPageCache.Page(JsonArray(), 16.0) {
+            draws++
+            BufferedImage(32, 16, BufferedImage.TYPE_INT_ARGB).apply { setRGB(31, 15, -1) }
+        }
+        assertFalse(page.ready())
+        val packed = page.encode(true)
+        assertSame(packed, page.encode(true))
+        assertTrue(page.ready())
+        for (bytes in listOf(packed, page.encode(false), page.encode(true))) {
+            val pixels = ImageIO.read(bytes.inputStream())
+            assertEquals(-1, pixels.getRGB(31, 15))
+            assertEquals(0, pixels.getRGB(0, 0) ushr 24)
+        }
+        assertEquals(1, draws)
+    }
+
+    @Test fun coloredGlyphsStayColoredAndFontKeysIncludeMergeSetting() {
+        val key = FontPageCache.Key("demo", 16, setOf("en_us"), false)
+        assertNotEquals(key, key.copy(mergeBitmap = true))
+        val page = FontPageCache.Page(JsonArray(), 8.0) {
+            BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB).apply { setRGB(0, 0, 0x7fff0000) }
+        }
+        val image = ImageIO.read(page.encode(true).inputStream())
+        assertEquals(0x7fff0000, image.getRGB(0, 0))
     }
 }

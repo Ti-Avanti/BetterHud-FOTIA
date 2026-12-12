@@ -16,7 +16,7 @@ import java.util.*
 import java.util.concurrent.atomic.AtomicBoolean
 
 class PopupIteratorImpl(
-    reason: UpdateEvent,
+    private val reason: UpdateEvent,
     private val player: HudPlayer,
     layouts: List<PopupLayout>,
     private val parent: Popup,
@@ -85,6 +85,17 @@ class PopupIteratorImpl(
         }
         tick++
         return r
+    }
+
+    private val trackFrames = reason.tracksPopupFrames()
+
+    internal fun confirmAfterFrame(group: PopupIteratorGroupImpl, rendered: List<WidthComponent>) {
+        if (!trackFrames || rendered.none { it.component.content().isNotEmpty() || it.component.children().isNotEmpty() }) return
+        kr.toxicity.hud.player.HudRenderFrame.onPresented {
+            if (player.popupGroupIteratorMap[parent.groupName] === group && group.containsIterator(this)) {
+                reason.onPopupRendered()
+            }
+        }
     }
 
     override fun markedAsRemoval(): Boolean = removal.get()

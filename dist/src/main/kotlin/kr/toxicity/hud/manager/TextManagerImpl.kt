@@ -13,6 +13,7 @@ import kr.toxicity.hud.layout.HudLayout
 import kr.toxicity.hud.location.PixelLocation
 import kr.toxicity.hud.pack.PackGenerator
 import kr.toxicity.hud.pack.optimization.PackOptimization
+import kr.toxicity.hud.pack.optimization.FontPageCache
 import kr.toxicity.hud.resource.GlobalResource
 import kr.toxicity.hud.text.BackgroundKey
 import kr.toxicity.hud.text.HudTextArray
@@ -34,18 +35,11 @@ object TextManagerImpl : BetterHudManager, TextManager {
     override val managerName: String = "Text"
     override val supportExternalPacks: Boolean = true
 
-    private data class TextCache(
-        val name: String,
-        val imagesName: Set<String>,
-        val supportLanguage: Set<String>?
-    )
-
     private const val CHAR_LENGTH = 16
 
     private var fontIndex = 0
 
     private val textMap = HashMap<String, TextElement>()
-    private val textCacheMap = HashMap<TextCache, TextElement>()
 
     private val textWidthMap = intMapOf()
     private val textKeyMap = ConcurrentHashMap<HudLayout.Identifier, BackgroundKey>()
@@ -208,7 +202,9 @@ object TextManagerImpl : BetterHudManager, TextManager {
     fun translate(locale: String, key: String) = translatableString[locale.uppercase()]?.get(key)
 
     private fun createFont(dir: File?, scale: Int, useUnifont: Boolean) = if (!useUnifont) {
-        JavaBitmapProvider((dir?.inputStream()?.buffered()?.use {
+        val bytes = dir?.readBytes()
+        val fingerprint = bytes?.let { HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(it)) } ?: "system"
+        JavaBitmapProvider(fingerprint, (bytes?.inputStream()?.use {
             runCatching {
                 Font.createFont(Font.TRUETYPE_FONT, it)
             }.getOrElse { e ->
@@ -237,7 +233,6 @@ object TextManagerImpl : BetterHudManager, TextManager {
         textMap.clear()
         textWidthMap.clear()
         textKeyMap.clear()
-        textCacheMap.clear()
     }
 
     override fun reload(workingDirectory: File, info: ReloadInfo, resource: GlobalResource) {
@@ -423,11 +418,12 @@ object TextManagerImpl : BetterHudManager, TextManager {
     }
 
     private interface FontBitmapProvider {
+        val source: String
         val height: Int
         fun provide(filter: (Int) -> Boolean, block: (CharImage) -> Unit)
     }
 
-    private class JavaBitmapProvider(private val targetFont: Font): FontBitmapProvider {
+    private class JavaBitmapProvider(override val source: String, private val targetFont: Font): FontBitmapProvider {
         override val height: Int = (targetFont.size.toDouble() * 1.4).roundToInt()
         override fun provide(filter: (Int) -> Boolean, block: (CharImage) -> Unit) {
             unicodeRange.filter(filter).forEachAsync { char ->
@@ -448,6 +444,7 @@ object TextManagerImpl : BetterHudManager, TextManager {
     }
 
     private class UnifontBitmapProvider(scale: Int): FontBitmapProvider {
+        override val source = "unifont"
         override val height: Int = scale
         override fun provide(filter: (Int) -> Boolean, block: (CharImage) -> Unit) {
             unifont.filter {
@@ -467,13 +464,7 @@ object TextManagerImpl : BetterHudManager, TextManager {
         data: List<BitmapData>,
         yamlObject: YamlObject,
     ): TextSupplier {
-        return synchronized(textCacheMap) {
-            textCacheMap[TextCache(saveName, emptySet(), emptySet())]?.let { old ->
-                TextSupplier {
-                    TextElement(saveName, null, old.array, old.charWidth, old.imageTextScale, yamlObject)
-                }
-            }
-        } ?: run {
+        return run {
             val saveFontName = "font${++fontIndex}"
             TextSupplier {
                 val charWidthMap = intKeyMapOf<TextScale>()
@@ -572,15 +563,10 @@ object TextManagerImpl : BetterHudManager, TextManager {
         mergeDefaultBitmap: Boolean,
         yamlObject: YamlObject
     ): TextSupplier {
-        return synchronized(textCacheMap) {
-            textCacheMap[TextCache(saveName, images.keys, supportedLanguage)]?.let { old ->
-                TextSupplier {
-                    TextElement(internalName, scale, old.array, old.charWidth, old.imageTextScale, yamlObject)
-                }
-            }
-        } ?: run {
-            val saveFontName = "font${++fontIndex}"
-            TextSupplier {
+        val saveFontName = "font${++fontIndex}"
+        val key = FontPageCache.Key(fontProvider.source, scale, supportedLanguage, mergeDefaultBitmap)
+        return TextSupplier {
+            val font = FontPageCache.get(key) {
                 debug(ConfigManager.DebugLevel.ASSETS, "Starting font text $saveName...")
                 val pairMap = TreeMap<FontDisplay, MutableSet<CharImage>>()
                 val charWidthMap = intKeyMapOf<TextScale>()
@@ -627,36 +613,17 @@ object TextManagerImpl : BetterHudManager, TextManager {
                     addImage(it, scale.toDouble() / fontProvider.height)
                 }
                 debug(ConfigManager.DebugLevel.ASSETS, "Generate font text $saveName...")
-                val textList = ArrayList<HudTextArray>()
-                var i = 0
-                var imageStart = TEXT_IMAGE_START_CODEPOINT
-                val imageTextScaleMap = intKeyMapOf<ImageTextScale>()
-                images.forEach { (k, v) ->
-                    val nh = v.image.image.height.toDouble() * v.scale
-                    imageTextScaleMap[++imageStart] = ImageTextScale(
-                        k,
-                        "$NAME_SPACE_ENCODED:${"glyph_${k}".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)}.png",
-                        v.location,
-                        scale - nh.roundToInt(),
-                        v.image.image.width.toDouble() * v.scale,
-                        nh
-                    )
-                    PackGenerator.addTask(imageSaveFolder + "${"glyph_${k}".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)}.png") {
-                        v.image.image.toByteArray()
-                    }
-                }
+                val pages = ArrayList<FontPageCache.Page>()
                 pairMap.forEach { (k, v) ->
                     val (w, h, m) = k
                     fun save(list: List<CharImage>) {
-                        val encode = "text_${saveFontName}_${++i}".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)
-                        val name = "$encode.png"
                         val json = JsonArray()
                         list.split(CHAR_LENGTH).forEach { subList ->
                             json.add(subList.joinToString("") { pair ->
                                 pair.codepoint.parseChar()
                             })
                         }
-                        PackGenerator.addFontPage(imageSaveFolder + name) {
+                        pages += FontPageCache.Page(json, m * h) {
                             BufferedImage(w * list.size.coerceAtMost(CHAR_LENGTH), h * (((list.size - 1) / CHAR_LENGTH) + 1), BufferedImage.TYPE_INT_ARGB).apply {
                                 createGraphics().run {
                                     composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER)
@@ -665,11 +632,6 @@ object TextManagerImpl : BetterHudManager, TextManager {
                                     }
                                     dispose()
                                 }
-                            }.toByteArray()
-                        }
-                        textList += HudTextArray(name, json, m * h) { s ->
-                            (s * m * h).roundToInt().let {
-                                it - (it - 8) / 4 - (scale * s).roundToInt()
                             }
                         }
                     }
@@ -684,12 +646,35 @@ object TextManagerImpl : BetterHudManager, TextManager {
                     }
                 }
                 debug(ConfigManager.DebugLevel.ASSETS, "Finalizing font text $saveName... (${charWidthMap.size.withDecimal()} of codepoints)")
-                val result = TextElement(internalName, scale, textList, charWidthMap, imageTextScaleMap, yamlObject)
-                synchronized(textCacheMap) {
-                    textCacheMap[TextCache(internalName, images.keys, supportedLanguage)] = result
-                }
-                result
+                FontPageCache.Font(charWidthMap, pages)
             }
+            var imageStart = TEXT_IMAGE_START_CODEPOINT
+            val imageTextScaleMap = intKeyMapOf<ImageTextScale>()
+            images.forEach { (k, v) ->
+                val nh = v.image.image.height.toDouble() * v.scale
+                imageTextScaleMap[++imageStart] = ImageTextScale(
+                    k,
+                    "$NAME_SPACE_ENCODED:${"glyph_${k}".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)}.png",
+                    v.location,
+                    scale - nh.roundToInt(),
+                    v.image.image.width.toDouble() * v.scale,
+                    nh
+                )
+                PackGenerator.addTask(imageSaveFolder + "${"glyph_${k}".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)}.png") {
+                    v.image.image.toByteArray()
+                }
+            }
+            val textList = font.pages.mapIndexed { index, page ->
+                val encode = "text_${saveFontName}_${index + 1}".encodeKey(EncodeManager.EncodeNamespace.TEXTURES)
+                val name = "$encode.png"
+                PackGenerator.addGlyphPage(imageSaveFolder + name, page)
+                HudTextArray(name, page.chars, page.height) { s ->
+                    (s * page.height).roundToInt().let {
+                        it - (it - 8) / 4 - (scale * s).roundToInt()
+                    }
+                }
+            }
+            TextElement(internalName, scale, textList, font.widths, imageTextScaleMap, yamlObject)
         }
     }
 

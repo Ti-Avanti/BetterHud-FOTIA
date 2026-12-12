@@ -5,12 +5,14 @@ import kr.toxicity.hud.api.BetterHudBootstrap
 import kr.toxicity.hud.api.BetterHudDependency
 import kr.toxicity.hud.api.manager.*
 import kr.toxicity.hud.api.plugin.ReloadInfo
+import kr.toxicity.hud.api.plugin.ReloadFlagType
 import kr.toxicity.hud.api.plugin.ReloadState
 import kr.toxicity.hud.api.plugin.ReloadState.Failure
 import kr.toxicity.hud.api.plugin.ReloadState.Success
 import kr.toxicity.hud.dependency.DependencyInjector
 import kr.toxicity.hud.manager.*
 import kr.toxicity.hud.pack.PackGenerator
+import kr.toxicity.hud.pack.optimization.FontPageCache
 import kr.toxicity.hud.pack.PackUploader
 import kr.toxicity.hud.resource.GlobalResource
 import kr.toxicity.hud.util.*
@@ -97,52 +99,48 @@ class BetterHudImpl(val bootstrap: BetterHudBootstrap) : BetterHud {
 
     override fun reload(info: ReloadInfo): ReloadState {
         if (!onReload.compareAndSet(false, true)) return ReloadState.ON_RELOAD
+        try {
+            val result = runCatching { rebuild(info) }.getOrElse {
+                it.handle(info.sender, "Unable to reload.")
+                Failure(it)
+            }
+            FontPageCache.finish(result is Success)
+            reloadEndTask.forEach { listener ->
+                runCatching { listener(result) }.onFailure { it.handle("Reload callback failed.") }
+            }
+            return result
+        } finally {
+            PackGenerator.clear()
+            onReload.set(false)
+        }
+    }
+
+    private fun rebuild(info: ReloadInfo): ReloadState {
         val time = System.currentTimeMillis()
-        reloadStartTask.forEach {
-            it()
+        reloadStartTask.forEach { it() }
+        managers.forEach {
+            it.preReload()
         }
-        val result = runCatching {
-            managers.forEach {
-                it.preReload()
+        FontPageCache.begin(info.has(ReloadFlagType.FORCE_GENERATE_RESOURCE_PACK))
+        val resource = GlobalResource(info)
+        DATA_FOLDER.subFolder("packs").forEach { pack ->
+            if (!pack.isDirectory || pack.name.startsWith('-')) return@forEach
+            managers.filter {
+                it.supportExternalPacks
+            }.forEach {
+                debug(ConfigManager.DebugLevel.MANAGER, "Reloading ${it.managerName} in ${pack.name}...")
+                it.reload(pack, info, resource)
             }
-            val resource = GlobalResource(info)
-            DATA_FOLDER.subFolder("packs").forEach { pack ->
-                if (!pack.isDirectory || pack.name.startsWith('-')) return@forEach
-                managers.filter {
-                    it.supportExternalPacks
-                }.forEach {
-                    debug(ConfigManager.DebugLevel.MANAGER, "Reloading ${it.managerName} in ${pack.name}...")
-                    it.reload(pack, info, resource)
-                }
-            }
-            managers.forEach {
-                debug(ConfigManager.DebugLevel.MANAGER, "Reloading ${it.managerName}...")
-                it.reload(DATA_FOLDER, info, resource)
-            }
-            managers.forEach {
-                it.postReload()
-            }
-            PackGenerator.generate(info).run {
-                Success(
-                    this,
-                    runCatching {
-                        ConfigManagerImpl.packType.generate(this)
-                    }.getOrElse {
-                        it.handle("Unable to pack file.")
-                        null
-                    },
-                    System.currentTimeMillis() - time
-                )
-            }
-        }.getOrElse {
-            it.handle(info.sender, "Unable to reload.")
-            Failure(it)
         }
-        reloadEndTask.forEach {
-            it(result)
+        managers.forEach {
+            debug(ConfigManager.DebugLevel.MANAGER, "Reloading ${it.managerName}...")
+            it.reload(DATA_FOLDER, info, resource)
         }
-        onReload.set(false)
-        return result
+        managers.forEach { if (it !== PlayerManagerImpl) it.postReload() }
+        val resources = PackGenerator.generate()
+        val output = ConfigManagerImpl.packType.generate(resources, info.has(ReloadFlagType.FORCE_GENERATE_RESOURCE_PACK))
+        PlayerManagerImpl.postReload()
+        return Success(resources, output, System.currentTimeMillis() - time)
     }
 
     override fun bootstrap(): BetterHudBootstrap = bootstrap
@@ -150,6 +148,7 @@ class BetterHudImpl(val bootstrap: BetterHudBootstrap) : BetterHud {
 
     fun end() {
         PackUploader.stop()
+        shutdownHudWorkers()
         managers.forEach {
             it.end()
         }

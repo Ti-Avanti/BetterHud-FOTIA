@@ -22,6 +22,10 @@ class PaperScheduler(
         }
     }
 
+    fun forPlayer(player: org.bukkit.entity.Player, delay: Long, action: Runnable) {
+        player.scheduler.execute(plugin, action, null, delay.coerceAtLeast(1L))
+    }
+
     override fun task(runnable: Runnable): HudTask = Bukkit.getGlobalRegionScheduler().run(plugin) {
         runnable.run()
     }.wrap()

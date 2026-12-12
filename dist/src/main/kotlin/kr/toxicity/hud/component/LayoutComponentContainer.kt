@@ -15,6 +15,8 @@ class LayoutComponentContainer(
     private var comp = EMPTY_WIDTH_COMPONENT
 
     private fun append(other: PixelComponent) {
+        val text = other.component.component
+        if (text.content().isEmpty() && text.children().isEmpty()) return
         val move = when (align) {
             LayoutAlign.LEFT -> 0
             LayoutAlign.CENTER -> (max - other.component.width) / 2
@@ -31,6 +33,7 @@ class LayoutComponentContainer(
     }
 
     fun build(): WidthComponent {
+        if (comp.component.children().isEmpty() && comp.component.content().isEmpty()) return comp
         return when (offset) {
             LayoutOffset.LEFT -> 0
             LayoutOffset.CENTER -> -max / 2

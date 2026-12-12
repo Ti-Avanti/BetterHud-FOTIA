@@ -70,7 +70,7 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
     }.getOrDefault(false)
 
     private val scheduler = if (isFolia) PaperScheduler(this) else BukkitScheduler(this)
-    private val updateTask = ArrayList<PlaceholderTask>()
+    @Volatile private var updateTask = emptyList<PlaceholderTask>()
     private val shaderClock = BukkitShaderClock()
     private val minecraftVersion by lazy {
         Bukkit.getBukkitVersion()
@@ -113,7 +113,8 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
             HandlerList.unregisterAll(listener)
         }
         addReloadEndTask {
-            updateTask.clear()
+            if (it !is kr.toxicity.hud.api.plugin.ReloadState.Success) return@addReloadEndTask
+            val nextTasks = ArrayList<PlaceholderTask>()
             if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
                 DATA_FOLDER.subFolder("placeholders").forEachAllYaml(CONSOLE) { file, s, yamlObject ->
                     runCatching {
@@ -121,7 +122,7 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
                         val placeholder = yamlObject["placeholder"]?.asString().ifNull { "placeholder not set." }
                         val update = yamlObject.getAsInt("update", 1).coerceAtLeast(1)
                         val async = yamlObject.getAsBoolean("async", false)
-                        updateTask.add(object : PlaceholderTask {
+                        nextTasks.add(object : PlaceholderTask {
                             override val tick: Int = update
                             override val async: Boolean = async
 
@@ -136,25 +137,37 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
                     }
                 }
             }
+            updateTask = nextTasks.toList()
         }
     }
 
     fun update(player: HudPlayer) {
-        val task = updateTask.filter {
-            player.tick % it.tick == 0L
+        val tasks = updateTask
+        val stable = ConfigManagerImpl.papiFrameCache
+        if (tasks.isEmpty() && stable.isEmpty()) return
+        val tick = player.tick
+        var sync = false
+        for (job in tasks) {
+            if (tick % job.tick != 0L) continue
+            if (job.async) job(player) else sync = true
         }
-        if (task.isNotEmpty()) {
-            val syncTask = ArrayList<PlaceholderTask>()
-            task.forEach {
-                if (it.async) it(player) else syncTask.add(it)
-            }
-            if (syncTask.isEmpty()) return
-            task(player.location()) {
-                syncTask.forEach {
-                    it(player)
+        val hud = player as? HudPlayerBukkit ?: return
+        if (!sync && stable.isEmpty()) return
+        hud.schedulePlaceholders {
+            if (tasks !== updateTask || stable !== ConfigManagerImpl.papiFrameCache || core.isOnReload) return@schedulePlaceholders
+            if (stable.isNotEmpty() && server.pluginManager.isPluginEnabled("PlaceholderAPI")) {
+                val next = stable.associateWith { key ->
+                    runCatching { PlaceholderAPI.setPlaceholders(player.bukkitPlayer, "%$key%") }.getOrDefault("<error>")
                 }
+                hud.publishPlaceholders(next)
             }
+            for (job in tasks) if (!job.async && tick % job.tick == 0L) job(player)
         }
+    }
+
+    fun onPlayer(player: Player, delay: Long = 1, action: () -> Unit) {
+        if (scheduler is PaperScheduler) scheduler.forPlayer(player, delay, Runnable(action))
+        else taskLater(delay, action)
     }
 
     private lateinit var nms: NMS
@@ -205,7 +218,7 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
         nms.registerCommand(CommandManager.module)
     }
 
-    private var latest = emptyList<Component>()
+    @Volatile private var latest = emptyList<Component>()
 
     override fun onEnable() {
         if (!::nms.isInitialized) {
@@ -245,11 +258,17 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
             PlaceholderManagerImpl.stringContainer.addPlaceholder("papi", HudPlaceholder.builder<String>()
                 .requiredArgsLength(1)
                 .function { args, _ ->
-                    val format = "%${args.joinToString(",")}%"
+                    val key = args.joinToString(",")
+                    val format = "%$key%"
                     Function { player ->
-                        runCatching {
+                        fun resolve() = runCatching {
                             PlaceholderAPI.setPlaceholders(player.bukkitPlayer, format)
                         }.getOrDefault("<error>")
+                        if (key in ConfigManagerImpl.papiFrameCache)
+                            kr.toxicity.hud.player.HudRenderFrame.placeholder(player, key) {
+                                if (isFolia || !Bukkit.isPrimaryThread()) format else resolve()
+                            }
+                        else resolve()
                     }
                 }
                 .build())
@@ -258,8 +277,8 @@ class BukkitBootstrapImpl : BukkitBootstrap, JavaPlugin() {
         Bukkit.getOnlinePlayers().forEach {
             register(it)
         }
-        latest = handleLatestVersion()
         core.start()
+        if (ConfigManagerImpl.versionCheck) asyncTask { latest = handleLatestVersion() }
         registerListener(object : Listener {
             @EventHandler
             fun ServerLoadEvent.load() {

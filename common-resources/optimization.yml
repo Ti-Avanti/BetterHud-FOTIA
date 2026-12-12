@@ -21,6 +21,9 @@ deduplicate-font-textures: true
 # 对生成的纯白字形使用 1 位无损 PNG。彩色字形、半透明像素与动画贴图保留原编码。
 compact-font-pages: true
 
+# 跨重载复用最近使用的字形页和字宽；图标、位置和条件仍独立读取。0 关闭，最多 16 组。
+cached-fonts: 4
+
 # 完整字体定义一致时使用 Minecraft reference 复用，保留原有字体 ID。
 # 坐标、ascent、尺寸、图标或其他定义不同时不会强行合并。
 share-identical-fonts: true

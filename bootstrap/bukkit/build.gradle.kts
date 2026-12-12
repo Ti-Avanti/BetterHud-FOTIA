@@ -10,7 +10,7 @@ plugins {
 
 // 可复用已验证 JAR 中的旧版本适配器；新版本、核心与优化代码仍从源码构建。
 val compatibilityBaseJar = providers.gradleProperty("compatibility-base-jar").orNull?.let { rootProject.file(it) }
-val fotiaBukkitVersion = "${project.version}-fotia-smooth.4"
+val fotiaBukkitVersion = "${project.version}-fotia-smooth.6"
 val previousAdapters = listOf("v1_21_R3", "v1_21_R4", "v1_21_R5",
     "v1_21_R6", "v1_21_R7", "v26_R1", "v26_R2")
 
@@ -37,6 +37,7 @@ val compileCompatibilityBase = tasks.register<Jar>("compileCompatibilityBase") {
             include("kr/toxicity/hud/bootstrap/bukkit/**", "kr/toxicity/hud/bedrock/**")
             exclude("kr/toxicity/hud/bootstrap/bukkit/BukkitBootstrapImpl*.class",
                 "kr/toxicity/hud/bootstrap/bukkit/BukkitShaderClock*.class",
+                "kr/toxicity/hud/bootstrap/bukkit/player/HudPlayerBukkit*.class",
                 "kr/toxicity/hud/bootstrap/bukkit/util/BukkitsKt*.class",
                 "kr/toxicity/hud/bootstrap/bukkit/util/EventsKt*.class",
                 "kr/toxicity/hud/bootstrap/bukkit/util/EntitiesKt*.class",
@@ -107,7 +108,7 @@ dependencies {
 if (compatibilityBaseJar != null) {
     // 原样保留未修改的可选集成；仅重编译启动入口和它调用的工具函数。
     kotlin.sourceSets.getByName("main").kotlin.include(
-        "**/BukkitBootstrapImpl.kt", "**/util/Bukkits.kt", "**/util/Events.kt",
+        "**/player/HudPlayerBukkit.kt", "**/BukkitBootstrapImpl.kt", "**/util/Bukkits.kt", "**/util/Events.kt",
         "**/util/Entities.kt", "**/util/Players.kt")
 }
 
@@ -220,6 +221,7 @@ tasks {
                 include("kr/toxicity/hud/bootstrap/bukkit/**", "kr/toxicity/hud/bedrock/**")
                 exclude("kr/toxicity/hud/bootstrap/bukkit/BukkitBootstrapImpl*.class",
                     "kr/toxicity/hud/bootstrap/bukkit/BukkitShaderClock*.class",
+                "kr/toxicity/hud/bootstrap/bukkit/player/HudPlayerBukkit*.class",
                     "kr/toxicity/hud/bootstrap/bukkit/util/BukkitsKt*.class",
                     "kr/toxicity/hud/bootstrap/bukkit/util/EventsKt*.class",
                 "kr/toxicity/hud/bootstrap/bukkit/util/EntitiesKt*.class",

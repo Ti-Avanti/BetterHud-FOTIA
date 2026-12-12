@@ -43,6 +43,8 @@ object ConfigManagerImpl : BetterHudManager, ConfigManager {
         private set
     var defaultFontName = "font.ttf"
         private set
+    @Volatile var papiFrameCache: Set<String> = emptySet()
+        private set
     var tickSpeed = 1L
         private set
     var disableToBedrockPlayer = true
@@ -142,14 +144,10 @@ object ConfigManagerImpl : BetterHudManager, ConfigManager {
             yaml["default-font-name"]?.asString()?.let {
                 defaultFontName = it
             }
-            yaml["pack-type"]?.asString()?.let {
-                runCatching {
-                    packType = PackType.valueOf(it.uppercase())
-                }.handleFailure {
-                    "Unable to find this pack type: $it"
-                }
-            }
+            packType = PackType.valueOf(yaml.getAsString("pack-type", "zip").uppercase())
             tickSpeed = yaml.getAsLong("tick-speed", 1)
+            papiFrameCache = yaml["papi-frame-cache"]?.asArray()?.map { it.asString().trim('%') }?.toSet()
+                ?: setOf("basictool_locale", "fotiatranslator_locale", "server_name")
             numberFormat = yaml["number-format"]?.asString()?.let {
                 runCatching {
                     DecimalFormat(it)
@@ -214,7 +212,7 @@ object ConfigManagerImpl : BetterHudManager, ConfigManager {
             mergeWithExternalResources = yaml.getAsBoolean("merge-with-external-resources", true)
         }.handleFailure {
             "Unable to load config.yml"
-        }
+        }.getOrThrow()
     }
     override fun end() {
     }

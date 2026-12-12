@@ -6,6 +6,11 @@ metrics: true
 version-check: true
 number-format: "#,###.#"
 tick-speed: 1
+# 在玩家线程上每次刷新采集一次，异步渲染读取最近的快照。只填写稳定变量，不含百分号。空列表可关闭。
+papi-frame-cache:
+  - basictool_locale
+  - fotiatranslator_locale
+  - server_name
 namespace: "betterhud"
 default-font-name: "font.ttf"
 bossbar-line: 1

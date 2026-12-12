@@ -28,13 +28,13 @@ public enum ReloadFlagType {
         var list = raw.stream()
                 .map(s -> {
                     try {
-                        return valueOf(s.replace('-', '_').toUpperCase());
+                        return valueOf(s.replace('-', '_').toUpperCase(Locale.ROOT));
                     } catch (Exception e) {
                         return null;
                     }
                 })
                 .filter(Objects::nonNull)
                 .toList();
-        return raw.isEmpty() ? Collections.emptySet() : EnumSet.copyOf(list);
+        return list.isEmpty() ? Collections.emptySet() : EnumSet.copyOf(list);
     }
 }

@@ -1,6 +1,5 @@
 package kr.toxicity.hud.pack
 
-import kr.toxicity.hud.api.plugin.ReloadInfo
 import kr.toxicity.hud.manager.ConfigManagerImpl
 import kr.toxicity.hud.pack.optimization.PackOptimization
 import kr.toxicity.hud.util.*
@@ -13,17 +12,16 @@ import java.util.zip.ZipInputStream
 object PackGenerator {
     private val tasks = TreeMap<String, PackFile>()
 
-    fun generate(info: ReloadInfo): Map<String, ByteArray> {
-        val sender = info.sender
-        val resourcePack = runCatching {
+    fun generate(): Map<String, ByteArray> {
+        return try {
             var meta = PackMeta.default
             ConfigManagerImpl.mergeOtherFolders.forEach {
-                val mergeTarget = DATA_FOLDER.parentFile.subFolder(it)
+                val mergeTarget = File(DATA_FOLDER.parentFile, it)
                 when {
                     mergeTarget.isDirectory -> mergeFolder(mergeTarget) { subMeta ->
                         meta += subMeta
                     }
-                    mergeTarget.extension == "zip" -> mergeZip(mergeTarget) { subMeta ->
+                    mergeTarget.extension.equals("zip", ignoreCase = true) -> mergeZip(mergeTarget) { subMeta ->
                         meta += subMeta
                     }
                 }
@@ -49,13 +47,12 @@ object PackGenerator {
                 }
                 PackOptimization.optimize(this, tasks.values.asSequence().filter { it.generatedFontPage }.map { it.path })
             }
-        }.getOrElse {
-            it.handle(sender, "Unable to make a resource pack.")
-            emptyMap()
+        } finally {
+            clear()
         }
-        tasks.clear()
-        return resourcePack
     }
+
+    fun clear() = synchronized(tasks) { tasks.clear() }
 
     private fun mergeFolder(mergeTarget: File, metaBlock: (PackMeta) -> Unit) {
         val mergeLength = mergeTarget.path.length + 1
@@ -72,28 +69,22 @@ object PackGenerator {
         }
         mergeTarget.forEach { target ->
             if (target.name == "pack.mcmeta") {
-                runCatching {
-                    metaBlock(target.toMcmeta())
-                }.getOrElse { e ->
-                    e.handle("Invalid pack.mcmeta: ${target.path}")
-                }
+                metaBlock(target.toMcmeta())
             } else addFile(target)
         }
     }
 
     private fun mergeZip(mergeTarget: File, metaBlock: (PackMeta) -> Unit) {
+        java.util.zip.ZipFile(mergeTarget).use { require(it.size() > 0) { "Empty pack: $mergeTarget" } }
         ZipInputStream(mergeTarget.inputStream().buffered()).use {
             var entry: ZipEntry?
             do {
                 entry = it.nextEntry
                 entry?.let { e ->
+                    if (e.isDirectory) return@let
                     val read = it.readAllBytes()
                     if (e.name == "pack.mcmeta") {
-                        runCatching {
-                            metaBlock(read.toMcmeta())
-                        }.getOrElse { e ->
-                            e.handle("Invalid pack.mcmeta: ${mergeTarget.path}")
-                        }
+                        metaBlock(read.toMcmeta())
                     } else {
                         addTask(e.name.split("[/,\\\\]".toRegex())) {
                             read
@@ -106,6 +97,11 @@ object PackGenerator {
     }
 
     fun addTask(dir: Iterable<String>, byteArray: () -> ByteArray) = register(dir, false, byteArray)
+
+    internal fun addGlyphPage(dir: List<String>, page: kr.toxicity.hud.pack.optimization.FontPageCache.Page) {
+        val meta = dir.joinToString("/") + ".mcmeta"
+        addTask(dir) { page.encode(PackOptimization.compactPages && meta !in tasks) }
+    }
 
     fun addFontPage(dir: Iterable<String>, byteArray: () -> ByteArray) = register(dir, true, byteArray)
 

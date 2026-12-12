@@ -45,7 +45,7 @@ internal object PopupGroupRegistry {
         val result = expected.next()
         val current = groups[name] === expected
         // 暂时没有组件不等于组已为空；排队的迭代器必须继续保留。
-        clean(groups, name, expected)
+        if (expected.index == 0) clean(groups, name, expected)
         return if (current) result else emptyList()
     }
 
